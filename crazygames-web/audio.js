@@ -46,6 +46,7 @@
     },
 
     playJump() { this.tone(240, 480, 0.12, "sine", 0.12); },
+    playFootstep() { this.tone(110, 70, 0.045, "triangle", 0.04); },
     playPlace() { this.tone(320, 420, 0.08, "triangle", 0.12); },
     playBreak() { this.tone(180, 85, 0.11, "sawtooth", 0.10); },
     playBlaster() { this.tone(760, 220, 0.11, "square", 0.08); },

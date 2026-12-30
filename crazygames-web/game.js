@@ -28,6 +28,7 @@
     hudFps: document.getElementById("hud-fps"),
     hurtFlash: document.getElementById("hurt-flash"),
     crosshair: document.getElementById("crosshair"),
+    minimap: document.getElementById("minimap"),
     hotbar: document.getElementById("hotbar"),
     toast: document.getElementById("toast"),
     interactPrompt: document.getElementById("interact-prompt"),
@@ -42,7 +43,9 @@
     shopCoins: document.getElementById("shop-coins"),
     shopList: document.getElementById("shop-list"),
     quizCategory: document.getElementById("quiz-category-badge"),
+    quizRewardBadge: document.getElementById("quiz-reward-badge"),
     quizQuestion: document.getElementById("quiz-question"),
+    puzzlePreview: document.getElementById("puzzle-preview"),
     quizOptions: document.getElementById("quiz-options"),
     quizFeedback: document.getElementById("quiz-feedback"),
     btnQuizClose: document.getElementById("btn-quiz-close"),
@@ -323,11 +326,13 @@
       uniform mat4 uMvp;
       varying vec3 vCol;
       varying vec3 vNorm;
+      varying vec3 vWorldPos;
       varying float vDepth;
       void main() {
         gl_Position = uMvp * vec4(aPos, 1.0);
         vCol = aCol;
         vNorm = aNorm;
+        vWorldPos = aPos;
         vDepth = gl_Position.w;
       }
     `;
@@ -337,11 +342,17 @@
       uniform vec3 uSkyColor;
       varying vec3 vCol;
       varying vec3 vNorm;
+      varying vec3 vWorldPos;
       varying float vDepth;
       void main() {
         float diff = max(dot(normalize(vNorm), normalize(uSunDir)), 0.0);
-        float light = 0.45 + 0.55 * diff;
-        vec3 lit = vCol * light;
+        float hemi = 0.42 + 0.58 * diff;
+        vec3 f = fract(vWorldPos);
+        vec3 edgeDist = min(f, 1.0 - f);
+        float minEdge = min(edgeDist.x, min(edgeDist.y, edgeDist.z));
+        float bevel = mix(0.86, 1.03, smoothstep(0.0, 0.08, minEdge));
+        float grain = 0.96 + 0.08 * fract(sin(dot(floor(vWorldPos * 4.0), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+        vec3 lit = vCol * hemi * bevel * grain;
         float fog = clamp((vDepth - 24.0) / 48.0, 0.0, 1.0);
         gl_FragColor = vec4(mix(lit, uSkyColor, fog), 1.0);
       }
@@ -659,20 +670,36 @@
 
     const len = Math.hypot(mx, mz);
     player.isMoving = len > 0.01;
+    let targetVx = 0, targetVz = 0;
     if (player.isMoving) {
-      player.walkPhase += dt * 10;
       mx /= len; mz /= len;
       const sinY = Math.sin(player.yaw);
       const cosY = Math.cos(player.yaw);
-      const wx = (mx * cosY - mz * sinY) * speed;
-      const wz = (mx * sinY + mz * cosY) * speed;
-      const nx = player.x + wx * dt;
-      const nz = player.z + wz * dt;
+      targetVx = (mx * cosY - mz * sinY) * speed;
+      targetVz = (mx * sinY + mz * cosY) * speed;
+    }
+    const accel = player.onGround ? 14 : 6;
+    player.vx += (targetVx - player.vx) * Math.min(1, dt * accel);
+    player.vz += (targetVz - player.vz) * Math.min(1, dt * accel);
+
+    const hSpeed = Math.hypot(player.vx, player.vz);
+    if (hSpeed > 0.4) {
+      const prevPhase = player.walkPhase;
+      player.walkPhase += dt * (hSpeed * 1.45);
+      if (player.onGround && Math.floor(player.walkPhase / Math.PI) !== Math.floor(prevPhase / Math.PI)) {
+        window.VsmartAudio.playFootstep();
+      }
+      const nx = player.x + player.vx * dt;
+      const nz = player.z + player.vz * dt;
       if (!isSolidAt(nx, player.y + 0.4, player.z) && !isSolidAt(nx, player.y + 1.4, player.z)) {
         player.x = nx;
+      } else {
+        player.vx = 0;
       }
       if (!isSolidAt(player.x, player.y + 0.4, nz) && !isSolidAt(player.x, player.y + 1.4, nz)) {
         player.z = nz;
+      } else {
+        player.vz = 0;
       }
     }
 
@@ -685,6 +712,9 @@
       player.vy -= 22 * dt;
       const ny = player.y + player.vy * dt;
       if (player.vy < 0 && isSolidAt(player.x, ny, player.z)) {
+        if (player.vy < -7) {
+          spawnParticles(player.x, Math.floor(ny) + 1.05, player.z, [0.82, 0.80, 0.72], 5);
+        }
         player.y = Math.floor(ny) + 1;
         player.vy = 0;
         player.onGround = true;
@@ -976,18 +1006,30 @@
       drawPart(vp, ptx, pty, ptz, pyaw, 0, 0.24, 0.28, 0.08, 0.18, 0.08, petAccent, 0.5 + tailWag);
     }
 
-    // Stars, Chests, Animated SlimeBots, Bolts, Particles
+    // Ground Contact Shadows & Glowing Mystery Box Sky Beacons
+    if (state.screen === "PLAY" && !state.firstPerson) {
+      drawBox(vp, player.x, player.y + 0.03, player.z, 0.56, 0.04, 0.56, [0.08, 0.12, 0.18]);
+    }
+    drawBox(vp, player.petX, player.petY - 0.02, player.petZ, 0.36, 0.04, 0.36, [0.08, 0.12, 0.18]);
+
+    // Stars, Mystery Boxes + Sky Beacons, Animated SlimeBots, Bolts, Particles
     const bob = Math.sin(now * 0.004) * 0.25;
     for (const s of entities.stars) {
       if (!s.collected) drawBox(vp, s.x, s.y + bob, s.z, 0.55, 0.55, 0.55, [1.0, 0.85, 0.15]);
     }
     for (const c of entities.chests) {
-      drawBox(vp, c.x, c.y, c.z, 0.85, 0.75, 0.85, c.opened ? [0.45, 0.45, 0.5] : [0.55, 0.35, 0.95]);
+      if (!c.opened) {
+        drawBox(vp, c.x, c.y + bob * 0.25, c.z, 0.88, 0.78, 0.88, [0.58, 0.36, 0.98]);
+        drawBox(vp, c.x, c.y + bob * 0.25 + 0.42, c.z, 0.92, 0.12, 0.92, [1.0, 0.82, 0.20]);
+        // Tall glowing sky beacon so Mystery Boxes are easy to spot on the map
+        drawBox(vp, c.x, c.y + 8.0, c.z, 0.16, 15.0, 0.16, [0.68, 0.45, 1.0]);
+      }
     }
     for (let idxBot = 0; idxBot < entities.bots.length; idxBot++) {
       const bot = entities.bots[idxBot];
       if (!bot.popped) {
         const hop = Math.abs(Math.sin(now * 0.005 + idxBot)) * 0.35;
+        drawBox(vp, bot.x, bot.y - 0.35, bot.z, 0.72, 0.04, 0.72, [0.08, 0.12, 0.18]);
         drawBox(vp, bot.x, bot.y + hop, bot.z, 0.82, 0.74, 0.82, [0.2, 0.88, 0.38]);
         drawBox(vp, bot.x, bot.y + hop + 0.45, bot.z, 0.50, 0.22, 0.50, [0.12, 0.68, 0.28]);
       }
@@ -998,6 +1040,53 @@
     for (const p of entities.particles) {
       drawBox(vp, p.x, p.y, p.z, 0.20, 0.20, 0.20, p.col);
     }
+
+    if (state.screen === "PLAY") drawMinimap();
+  }
+
+  function drawMinimap() {
+    const ctx = ui.minimap.getContext("2d");
+    const w = ui.minimap.width, h = ui.minimap.height;
+    ctx.clearRect(0, 0, w, h);
+    const scale = w / WORLD_SIZE;
+    // Island circle
+    ctx.fillStyle = "rgba(34, 197, 94, 0.25)";
+    ctx.beginPath();
+    ctx.arc(w / 2, h / 2, 22 * scale, 0, Math.PI * 2);
+    ctx.fill();
+    // Stars (gold)
+    ctx.fillStyle = "#facc15";
+    for (const s of entities.stars) {
+      if (!s.collected) {
+        ctx.fillRect(s.x * scale - 2, s.z * scale - 2, 4, 4);
+      }
+    }
+    // Mystery Quiz Boxes (bright purple)
+    ctx.fillStyle = "#c084fc";
+    for (const c of entities.chests) {
+      if (!c.opened) {
+        ctx.beginPath();
+        ctx.arc(c.x * scale, c.z * scale, 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    // SlimeBots (green)
+    ctx.fillStyle = "#4ade80";
+    for (const bot of entities.bots) {
+      if (!bot.popped) ctx.fillRect(bot.x * scale - 2, bot.z * scale - 2, 4, 4);
+    }
+    // Player arrow
+    ctx.save();
+    ctx.translate(player.x * scale, player.z * scale);
+    ctx.rotate(player.yaw);
+    ctx.fillStyle = "#38bdf8";
+    ctx.beginPath();
+    ctx.moveTo(0, -6);
+    ctx.lineTo(4, 4);
+    ctx.lineTo(-4, 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
   }
 
   function triggerGameOver() {
@@ -1084,39 +1173,79 @@
     ui.shop.classList.remove("hidden");
   }
 
+  function spawnNewQuizChest() {
+    const cx = WORLD_SIZE / 2;
+    const cz = WORLD_SIZE / 2;
+    for (let tries = 0; tries < 20; tries++) {
+      const ang = Math.random() * Math.PI * 2;
+      const dist = 7 + Math.random() * 11;
+      const nx = Math.floor(cx + Math.cos(ang) * dist) + 0.5;
+      const nz = Math.floor(cz + Math.sin(ang) * dist) + 0.5;
+      if (Math.hypot(nx - player.x, nz - player.z) < 7) continue;
+      let ny = WORLD_HEIGHT - 1;
+      while (ny > 1 && getBlock(Math.floor(nx), ny, Math.floor(nz)) === 0) ny--;
+      entities.chests.push({ x: nx, y: ny + 1.5, z: nz, opened: false });
+      return;
+    }
+  }
+
   function openQuizModal(chest) {
     activeQuizChest = chest;
     if (document.pointerLockElement) document.exitPointerLock();
     window.VsmartCG.gameplayStop();
-    const q = QUIZ_BANK[Math.floor(Math.random() * QUIZ_BANK.length)];
-    ui.quizCategory.textContent = q.cat;
-    ui.quizQuestion.textContent = q.q;
+
+    const item = window.VsmartPuzzles.nextPuzzle();
+    const puz = item.puzzle;
+    ui.quizCategory.textContent = "Mystery Box Puzzle";
+    ui.quizRewardBadge.textContent = puz.rewardLabel;
+    ui.quizQuestion.textContent = puz.title;
     ui.quizFeedback.classList.add("hidden");
     ui.btnQuizClose.classList.add("hidden");
     ui.quizOptions.innerHTML = "";
-    q.opts.forEach((opt, i) => {
+
+    window.VsmartPuzzles.renderMain(ui.puzzlePreview, puz, false);
+
+    let answered = false;
+    item.order.forEach((optIdx, btnIdx) => {
       const btn = document.createElement("button");
-      btn.className = "quiz-opt";
-      btn.textContent = opt;
+      btn.className = "puzzle-opt-btn";
+      const optCanvas = document.createElement("canvas");
+      optCanvas.width = 76;
+      optCanvas.height = 64;
+      window.VsmartPuzzles.renderOption(optCanvas, puz, optIdx);
+      btn.appendChild(optCanvas);
+
       btn.onclick = () => {
-        const ok = i === q.ans;
+        if (answered) return;
+        answered = true;
+        const ok = btnIdx === item.correctButtonIndex;
         chest.opened = true;
         ui.quizFeedback.classList.remove("hidden");
         ui.btnQuizClose.classList.remove("hidden");
+
         if (ok) {
-          const reward = state.universe === "QUIZ" ? 70 : 40;
-          state.coins += reward;
+          window.VsmartPuzzles.renderMain(ui.puzzlePreview, puz, true);
+          const bonus = state.universe === "QUIZ" ? 80 : 60;
+          state.coins += bonus;
+          if (puz.rewardType === "SHIELD") {
+            state.shield = Math.min(state.maxShield, state.shield + 25);
+          }
           state.quizLevel += 1;
-          ui.quizFeedback.textContent = `Correct! +${reward} Coins!`;
+          ui.quizFeedback.textContent = `Completed! Won ${puz.rewardLabel} (+${bonus} Coins)!`;
           ui.quizFeedback.style.color = "#86efac";
           window.VsmartCG.happytime();
           window.VsmartAudio.playStar();
+          spawnNewQuizChest();
           persistSave();
           syncHud();
         } else {
-          ui.quizFeedback.textContent = `Not quite! Answer: ${q.opts[q.ans]}`;
+          state.coins = Math.max(0, state.coins - 10);
+          ui.quizFeedback.textContent = "Wrong piece! -10 Coins — Mystery Box moved on the map!";
           ui.quizFeedback.style.color = "#fca5a5";
           window.VsmartAudio.playError();
+          spawnNewQuizChest();
+          persistSave();
+          syncHud();
         }
       };
       ui.quizOptions.appendChild(btn);

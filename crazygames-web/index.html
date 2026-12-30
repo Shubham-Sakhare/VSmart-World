@@ -80,8 +80,9 @@
       </div>
     </div>
 
+    <canvas id="minimap" class="minimap" width="116" height="116"></canvas>
     <div id="crosshair" class="crosshair"></div>
-    <div id="interact-prompt" class="interact-prompt hidden">Press [E] or Tap to Open Quiz Chest!</div>
+    <div id="interact-prompt" class="interact-prompt hidden">Press [E] or Tap to Open Mystery Box!</div>
     <div id="toast" class="toast hidden"></div>
 
     <!-- Hotbar -->
@@ -129,12 +130,19 @@
     </div>
   </div>
 
-  <!-- Quiz Chest Modal -->
+  <!-- Visual Half-Item Puzzle Chest Modal -->
   <div id="quiz-modal" class="overlay center hidden">
-    <div class="card modal-card">
-      <div class="pill purple" id="quiz-category-badge">Brain Quest</div>
-      <h2 id="quiz-question">Question goes here?</h2>
-      <div id="quiz-options" class="quiz-options"></div>
+    <div class="card puzzle-card">
+      <div class="puzzle-header">
+        <div class="pill purple" id="quiz-category-badge">Mystery Box Puzzle</div>
+        <div class="pill gold" id="quiz-reward-badge">Win Gear!</div>
+      </div>
+      <h2 id="quiz-question">Complete the Item!</h2>
+      <div class="puzzle-layout">
+        <canvas id="puzzle-preview" class="puzzle-preview" width="210" height="170"></canvas>
+        <div id="quiz-options" class="puzzle-options-grid"></div>
+      </div>
+      <p class="puzzle-rule">Correct: Win Box Prize • Wrong: -10 Coins &amp; Box Moves!</p>
       <p id="quiz-feedback" class="quiz-feedback hidden"></p>
       <button id="btn-quiz-close" class="action-btn hidden">Continue</button>
     </div>
@@ -157,6 +165,7 @@
 
   <script src="./sdk-bridge.js"></script>
   <script src="./audio.js"></script>
+  <script src="./puzzles.js"></script>
   <script src="./game.js"></script>
 </body>
 </html>
