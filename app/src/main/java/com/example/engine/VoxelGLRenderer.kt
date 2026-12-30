@@ -357,6 +357,12 @@ class VoxelGLRenderer(
 
         val cullDist = graphicsQuality.fogEnd + 22f
         val cullSq = cullDist * cullDist
+        val fwdRawX = lookSmoothX - camSmoothX
+        val fwdRawZ = lookSmoothZ - camSmoothZ
+        val fwdLen = kotlin.math.sqrt(fwdRawX * fwdRawX + fwdRawZ * fwdRawZ).coerceAtLeast(0.001f)
+        val fwdX = fwdRawX / fwdLen
+        val fwdZ = fwdRawZ / fwdLen
+        val useFrustumCull = cameraMode == CameraViewMode.GAMEPLAY
 
         val chunks = world.allChunks()
         for (chunk in chunks) {
@@ -364,7 +370,9 @@ class VoxelGLRenderer(
             val cz = chunk.chunkZ * VoxelChunk.SIZE_Z + 8f
             val ddx = cx - focusX
             val ddz = cz - focusZ
-            if (ddx * ddx + ddz * ddz > cullSq) continue
+            val distSq = ddx * ddx + ddz * ddz
+            if (distSq > cullSq) continue
+            if (useFrustumCull && distSq > 676f && (cx - camSmoothX) * fwdX + (cz - camSmoothZ) * fwdZ < -16f) continue
             val key = VoxelWorld.chunkKey(chunk.chunkX, chunk.chunkZ)
             val gpu = chunkBuffers.getOrPut(key) { ChunkGpuBuffer() }
             if (gpu.version != chunk.meshVersion) {
@@ -473,7 +481,11 @@ class VoxelGLRenderer(
         for (chunk in chunks) {
             val cx = chunk.chunkX * VoxelChunk.SIZE_X + 8f
             val cz = chunk.chunkZ * VoxelChunk.SIZE_Z + 8f
-            if ((cx - focusX) * (cx - focusX) + (cz - focusZ) * (cz - focusZ) > cullSq) continue
+            val ddx = cx - focusX
+            val ddz = cz - focusZ
+            val distSq = ddx * ddx + ddz * ddz
+            if (distSq > cullSq) continue
+            if (useFrustumCull && distSq > 676f && (cx - camSmoothX) * fwdX + (cz - camSmoothZ) * fwdZ < -16f) continue
             val gpu = chunkBuffers[VoxelWorld.chunkKey(chunk.chunkX, chunk.chunkZ)] ?: continue
             if (gpu.waterCount > 0 && gpu.waterVbo != 0) {
                 drawChunkVbo(gpu.waterVbo, gpu.waterCount)

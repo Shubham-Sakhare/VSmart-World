@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Vsmart World</title>
+  <link rel="stylesheet" href="./style.css" />
+  <script src="https://sdk.crazygames.com/crazygames-sdk-v3.js"></script>
+</head>
+<body>
+  <canvas id="game-canvas"></canvas>
+
+  <!-- Loading Overlay -->
+  <div id="loading-screen" class="overlay center">
+    <div class="card splash-card">
+      <div class="logo-badge">VSMART WORLD</div>
+      <p class="subtitle">Loading 3D Voxel Universe...</p>
+      <div class="progress-bar"><div id="loading-fill" class="progress-fill"></div></div>
+    </div>
+  </div>
+
+  <!-- Lobby Overlay -->
+  <div id="lobby-screen" class="overlay center hidden">
+    <div class="card lobby-card">
+      <div class="top-stats">
+        <span class="pill gold">Coins: <strong id="lobby-coins">250</strong></span>
+        <span class="pill cyan">Stars: <strong id="lobby-stars">0</strong></span>
+        <span class="pill purple">Quiz Lv: <strong id="lobby-level">1</strong></span>
+        <span class="pill green">Best Wave: <strong id="lobby-wave">1</strong></span>
+      </div>
+      <h1 class="title">Vsmart World</h1>
+      <p class="subtitle">Build, Blast SlimeBots, Explore &amp; Solve Quiz Chests!</p>
+
+      <div class="world-grid">
+        <button id="btn-play-normal" class="world-btn primary">
+          <span class="w-title">Normal Universe</span>
+          <span class="w-desc">Explore, build &amp; battle SlimeBots</span>
+        </button>
+        <button id="btn-play-quiz" class="world-btn accent">
+          <span class="w-title">Quiz Universe</span>
+          <span class="w-desc">Open glowing Quiz Chests for 2x Coins</span>
+        </button>
+      </div>
+
+      <div class="lobby-actions">
+        <button id="btn-daily-bonus" class="action-btn primary">Daily Bonus: +50 Coins</button>
+        <button id="btn-reward-coins" class="action-btn reward">Watch Ad: +100 Coins</button>
+        <button id="btn-open-shop" class="action-btn">Blaster &amp; Pet Shop</button>
+        <button id="btn-lobby-mute" class="action-btn">Sound: ON</button>
+      </div>
+
+      <div id="cg-banner-container" class="cg-banner"></div>
+
+      <div class="controls-hint">
+        <strong>Desktop:</strong> Click screen to look • WASD Move • Space Jump • F Fly • B Build/Play • 1-8 Blocks • Left Click Shoot/Break • Right Click/E Place/Open Chest • Esc Pause
+      </div>
+    </div>
+  </div>
+
+  <!-- In-Game HUD -->
+  <div id="hud" class="hidden">
+    <div id="hurt-flash" class="hurt-flash hidden"></div>
+    <div class="hud-top">
+      <div class="hud-left">
+        <div class="pill gold">Coins: <strong id="hud-coins">250</strong></div>
+        <div class="pill green">HP: <strong id="hud-hp">100</strong> | Shield: <strong id="hud-shield">50</strong></div>
+        <div class="pill purple">Wave: <strong id="hud-wave">1</strong></div>
+        <div class="pill cyan" id="hud-mission-pill">Mission: <strong id="hud-mission">Loading...</strong></div>
+      </div>
+      <div class="hud-right">
+        <span class="pill dark" id="hud-fps">60 FPS</span>
+        <button id="btn-mode-toggle" class="hud-btn">Mode: PLAY</button>
+        <button id="btn-fly-toggle" class="hud-btn">Fly: OFF</button>
+        <button id="btn-time-toggle" class="hud-btn">Time: DAY</button>
+        <button id="btn-cam-toggle" class="hud-btn">3rd Person</button>
+        <button id="btn-hud-shop" class="hud-btn">Shop</button>
+        <button id="btn-hud-mute" class="hud-btn">Sound: ON</button>
+        <button id="btn-fullscreen" class="hud-btn" title="Fullscreen">Full</button>
+        <button id="btn-pause" class="hud-btn">Menu</button>
+      </div>
+    </div>
+
+    <div id="crosshair" class="crosshair"></div>
+    <div id="interact-prompt" class="interact-prompt hidden">Press [E] or Tap to Open Quiz Chest!</div>
+    <div id="toast" class="toast hidden"></div>
+
+    <!-- Hotbar -->
+    <div class="hud-bottom">
+      <div id="hotbar" class="hotbar"></div>
+    </div>
+
+    <!-- Mobile Touch Controls -->
+    <div id="touch-controls" class="touch-controls hidden">
+      <div id="joystick-zone" class="joystick-zone">
+        <div id="joystick-knob" class="joystick-knob"></div>
+      </div>
+      <div class="touch-buttons">
+        <button id="touch-jump" class="t-btn">JUMP</button>
+        <button id="touch-primary" class="t-btn fire">FIRE / BREAK</button>
+        <button id="touch-secondary" class="t-btn build">PLACE / USE</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Pause Modal -->
+  <div id="pause-screen" class="overlay center hidden">
+    <div class="card modal-card">
+      <h2>Game Paused</h2>
+      <div class="modal-stack">
+        <button id="btn-resume" class="action-btn primary">Resume Game</button>
+        <button id="btn-pause-reward" class="action-btn reward">Watch Ad: Full Shield + 75 Coins</button>
+        <button id="btn-spawn-wave" class="action-btn">Spawn SlimeBot Wave</button>
+        <button id="btn-undo" class="action-btn">Undo Last Block Edit</button>
+        <button id="btn-back-lobby" class="action-btn danger">Back to Lobby</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Game Over / Revive Modal -->
+  <div id="gameover-modal" class="overlay center hidden">
+    <div class="card modal-card">
+      <h2>Out of Health!</h2>
+      <p class="subtitle">The SlimeBots knocked you out on Wave <strong id="go-wave">1</strong>!</p>
+      <div class="modal-stack">
+        <button id="btn-revive-ad" class="action-btn reward">Watch Ad: Revive Full HP &amp; Shield</button>
+        <button id="btn-restart-world" class="action-btn primary">Respawn (Wave 1)</button>
+        <button id="btn-go-lobby" class="action-btn">Back to Lobby</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Quiz Chest Modal -->
+  <div id="quiz-modal" class="overlay center hidden">
+    <div class="card modal-card">
+      <div class="pill purple" id="quiz-category-badge">Brain Quest</div>
+      <h2 id="quiz-question">Question goes here?</h2>
+      <div id="quiz-options" class="quiz-options"></div>
+      <p id="quiz-feedback" class="quiz-feedback hidden"></p>
+      <button id="btn-quiz-close" class="action-btn hidden">Continue</button>
+    </div>
+  </div>
+
+  <!-- Shop Modal -->
+  <div id="shop-modal" class="overlay center hidden">
+    <div class="card modal-card">
+      <div class="shop-header">
+        <h2>Vsmart Shop</h2>
+        <span class="pill gold">Coins: <strong id="shop-coins">250</strong></span>
+      </div>
+      <div id="shop-list" class="shop-list"></div>
+      <div class="modal-stack">
+        <button id="btn-shop-ad" class="action-btn reward">Watch Ad: +100 Free Coins</button>
+        <button id="btn-shop-close" class="action-btn">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="./sdk-bridge.js"></script>
+  <script src="./audio.js"></script>
+  <script src="./game.js"></script>
+</body>
+</html>

@@ -4,6 +4,8 @@ import android.content.Context
 import com.example.model.ActiveMission
 import com.example.model.DynamicMissionType
 import com.example.model.GameMode
+import com.example.model.GameSettings
+import com.example.model.GraphicsQuality
 import com.example.model.VehicleMode
 
 data class SavedPlayerState(
@@ -128,8 +130,65 @@ class GameSaveStore(context: Context) {
     fun loadTotalMissionsCompleted(worldId: String): Int =
         prefs.getInt("m_${worldId}_completed", 0).coerceAtLeast(0)
 
+    fun saveGameSettings(settings: GameSettings) {
+        prefs.edit()
+            .putString(KEY_SETTINGS_QUALITY, settings.quality.name)
+            .putFloat(KEY_SETTINGS_SENSITIVITY, settings.cameraSensitivity)
+            .putBoolean(KEY_SETTINGS_INVERT_Y, settings.invertY)
+            .putBoolean(KEY_SETTINGS_LEFT_HANDED, settings.leftHandedControls)
+            .putBoolean(KEY_SETTINGS_AUTO_DAY_NIGHT, settings.autoDayNight)
+            .putBoolean(KEY_SETTINGS_HAPTICS, settings.hapticsEnabled)
+            .putBoolean(KEY_SETTINGS_SFX, settings.soundEffects)
+            .putBoolean(KEY_SETTINGS_MUSIC_ENABLED, settings.musicEnabled)
+            .putFloat(KEY_SETTINGS_MUSIC_VOLUME, settings.musicVolume)
+            .putBoolean(KEY_SETTINGS_DARK_UI, settings.darkUiMode)
+            .apply()
+    }
+
+    fun loadGameSettings(): GameSettings {
+        val defaults = GameSettings()
+        val qualityName = prefs.getString(KEY_SETTINGS_QUALITY, defaults.quality.name)
+        val quality = runCatching { GraphicsQuality.valueOf(qualityName ?: "") }.getOrDefault(defaults.quality)
+        return GameSettings(
+            quality = quality,
+            cameraSensitivity = prefs.getFloat(KEY_SETTINGS_SENSITIVITY, defaults.cameraSensitivity).coerceIn(0.3f, 2.5f),
+            invertY = prefs.getBoolean(KEY_SETTINGS_INVERT_Y, defaults.invertY),
+            leftHandedControls = prefs.getBoolean(KEY_SETTINGS_LEFT_HANDED, defaults.leftHandedControls),
+            autoDayNight = prefs.getBoolean(KEY_SETTINGS_AUTO_DAY_NIGHT, defaults.autoDayNight),
+            hapticsEnabled = prefs.getBoolean(KEY_SETTINGS_HAPTICS, defaults.hapticsEnabled),
+            soundEffects = prefs.getBoolean(KEY_SETTINGS_SFX, defaults.soundEffects),
+            musicEnabled = prefs.getBoolean(KEY_SETTINGS_MUSIC_ENABLED, defaults.musicEnabled),
+            musicVolume = prefs.getFloat(KEY_SETTINGS_MUSIC_VOLUME, defaults.musicVolume).coerceIn(0f, 1f),
+            darkUiMode = prefs.getBoolean(KEY_SETTINGS_DARK_UI, defaults.darkUiMode),
+        )
+    }
+
+    fun loadPlaytimeEpochDay(): Long = prefs.getLong(KEY_PLAYTIME_EPOCH_DAY, -1L)
+
+    fun savePlaytimeEpochDay(epochDay: Long) {
+        prefs.edit().putLong(KEY_PLAYTIME_EPOCH_DAY, epochDay).apply()
+    }
+
+    fun loadPlaytimeSecondsAccum(): Int = prefs.getInt(KEY_PLAYTIME_SECONDS_ACCUM, 0).coerceIn(0, 59)
+
+    fun savePlaytimeSecondsAccum(seconds: Int) {
+        prefs.edit().putInt(KEY_PLAYTIME_SECONDS_ACCUM, seconds.coerceIn(0, 59)).apply()
+    }
+
     companion object {
         private const val PREFS_NAME = "vsmart_exact_save"
         private const val KEY_LAST_WORLD_ID = "last_world_id"
+        private const val KEY_SETTINGS_QUALITY = "cfg_quality"
+        private const val KEY_SETTINGS_SENSITIVITY = "cfg_sensitivity"
+        private const val KEY_SETTINGS_INVERT_Y = "cfg_invert_y"
+        private const val KEY_SETTINGS_LEFT_HANDED = "cfg_left_handed"
+        private const val KEY_SETTINGS_AUTO_DAY_NIGHT = "cfg_auto_day_night"
+        private const val KEY_SETTINGS_HAPTICS = "cfg_haptics"
+        private const val KEY_SETTINGS_SFX = "cfg_sfx"
+        private const val KEY_SETTINGS_MUSIC_ENABLED = "cfg_music_enabled"
+        private const val KEY_SETTINGS_MUSIC_VOLUME = "cfg_music_volume"
+        private const val KEY_SETTINGS_DARK_UI = "cfg_dark_ui"
+        private const val KEY_PLAYTIME_EPOCH_DAY = "playtime_epoch_day"
+        private const val KEY_PLAYTIME_SECONDS_ACCUM = "playtime_sec_accum"
     }
 }

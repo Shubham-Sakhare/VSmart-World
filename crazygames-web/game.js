@@ -1,0 +1,1398 @@
+/**
+ * Vsmart World — WebGL2 3D Voxel Sandbox & Adventure (CrazyGames Edition)
+ */
+(function () {
+  const canvas = document.getElementById("game-canvas");
+  const gl = canvas.getContext("webgl2", { antialias: true, powerPreference: "high-performance" }) ||
+             canvas.getContext("webgl", { antialias: true });
+
+  const ui = {
+    loading: document.getElementById("loading-screen"),
+    loadingFill: document.getElementById("loading-fill"),
+    lobby: document.getElementById("lobby-screen"),
+    hud: document.getElementById("hud"),
+    pause: document.getElementById("pause-screen"),
+    quiz: document.getElementById("quiz-modal"),
+    shop: document.getElementById("shop-modal"),
+    gameover: document.getElementById("gameover-modal"),
+    goWave: document.getElementById("go-wave"),
+    lobbyCoins: document.getElementById("lobby-coins"),
+    lobbyStars: document.getElementById("lobby-stars"),
+    lobbyLevel: document.getElementById("lobby-level"),
+    lobbyWave: document.getElementById("lobby-wave"),
+    hudCoins: document.getElementById("hud-coins"),
+    hudHp: document.getElementById("hud-hp"),
+    hudShield: document.getElementById("hud-shield"),
+    hudWave: document.getElementById("hud-wave"),
+    hudMission: document.getElementById("hud-mission"),
+    hudFps: document.getElementById("hud-fps"),
+    hurtFlash: document.getElementById("hurt-flash"),
+    crosshair: document.getElementById("crosshair"),
+    hotbar: document.getElementById("hotbar"),
+    toast: document.getElementById("toast"),
+    interactPrompt: document.getElementById("interact-prompt"),
+    touchControls: document.getElementById("touch-controls"),
+    btnMode: document.getElementById("btn-mode-toggle"),
+    btnFly: document.getElementById("btn-fly-toggle"),
+    btnTime: document.getElementById("btn-time-toggle"),
+    btnCam: document.getElementById("btn-cam-toggle"),
+    btnDailyBonus: document.getElementById("btn-daily-bonus"),
+    btnHudMute: document.getElementById("btn-hud-mute"),
+    btnLobbyMute: document.getElementById("btn-lobby-mute"),
+    shopCoins: document.getElementById("shop-coins"),
+    shopList: document.getElementById("shop-list"),
+    quizCategory: document.getElementById("quiz-category-badge"),
+    quizQuestion: document.getElementById("quiz-question"),
+    quizOptions: document.getElementById("quiz-options"),
+    quizFeedback: document.getElementById("quiz-feedback"),
+    btnQuizClose: document.getElementById("btn-quiz-close"),
+  };
+
+  // Block palette matching Vsmart World
+  const BLOCKS = [
+    { id: 1, name: "Grass", color: [0.30, 0.75, 0.34] },
+    { id: 2, name: "Wood", color: [0.76, 0.56, 0.34] },
+    { id: 3, name: "Cream", color: [0.95, 0.91, 0.80] },
+    { id: 4, name: "Roof", color: [0.22, 0.55, 0.92] },
+    { id: 5, name: "Brick", color: [0.82, 0.33, 0.28] },
+    { id: 6, name: "Glass", color: [0.62, 0.90, 0.98] },
+    { id: 7, name: "Water", color: [0.16, 0.62, 0.95] },
+    { id: 8, name: "Gold", color: [1.00, 0.82, 0.20] },
+    { id: 9, name: "Stone", color: [0.56, 0.60, 0.65] },
+    { id: 10, name: "Trunk", color: [0.48, 0.32, 0.18] },
+    { id: 11, name: "Leaves", color: [0.22, 0.62, 0.28] },
+  ];
+
+  const SHOP_ITEMS = [
+    { id: "blaster_mk2", name: "Turbo Blaster", desc: "2x bolt speed & damage", cost: 120 },
+    { id: "boots_speed", name: "Rocket Boots", desc: "+35% movement speed", cost: 100 },
+    { id: "shield_max", name: "Crystal Shield", desc: "+50 Max Shield", cost: 150 },
+    { id: "pet_dragon", name: "Sparky Pet", desc: "Golden companion glow", cost: 180 },
+  ];
+
+  const QUIZ_BANK = [
+    { cat: "Math Quest", q: "What is 14 + 19?", opts: ["31", "33", "35", "29"], ans: 1 },
+    { cat: "Science", q: "Which planet is known as the Red Planet?", opts: ["Venus", "Mars", "Jupiter", "Saturn"], ans: 1 },
+    { cat: "Brain Logic", q: "Next in pattern: 2, 6, 12, 20, ?", opts: ["28", "30", "32", "24"], ans: 1 },
+    { cat: "World Quiz", q: "How many continents are on Earth?", opts: ["5", "6", "7", "8"], ans: 2 },
+    { cat: "Math Quest", q: "What is 8 × 7?", opts: ["54", "56", "63", "49"], ans: 1 },
+    { cat: "Science", q: "What gas do plants breathe in?", opts: ["Oxygen", "Nitrogen", "Carbon Dioxide", "Helium"], ans: 2 },
+    { cat: "Game Skill", q: "Which key toggles Build & Play mode?", opts: ["B", "M", "Q", "T"], ans: 0 },
+  ];
+
+  const WORLD_SIZE = 48;
+  const WORLD_HEIGHT = 24;
+  const voxels = new Uint8Array(WORLD_SIZE * WORLD_HEIGHT * WORLD_SIZE);
+  const undoStack = [];
+
+  const state = {
+    screen: "LOADING",
+    universe: "NORMAL",
+    paused: false,
+    adPaused: false,
+    buildMode: false,
+    flyMode: false,
+    firstPerson: false,
+    selectedSlot: 0,
+    coins: 250,
+    starsTotal: 0,
+    quizLevel: 1,
+    hp: 100,
+    maxHp: 100,
+    shield: 50,
+    maxShield: 50,
+    hurtCooldown: 0,
+    owned: {},
+    mission: { type: "BOTS", progress: 0, goal: 3, reward: 60 },
+    wave: 1,
+    bestWave: 1,
+    lastDailyDay: 0,
+    timeOfDay: "DAY",
+    fps: 60,
+    isTouchDevice: ("ontouchstart" in window) || navigator.maxTouchPoints > 0,
+  };
+
+  const player = {
+    x: 24, y: 12, z: 24,
+    vx: 0, vy: 0, vz: 0,
+    yaw: 0, pitch: 0.25,
+    onGround: false,
+    walkPhase: 0,
+    isMoving: false,
+    petX: 22, petY: 12, petZ: 22,
+  };
+
+  const entities = {
+    stars: [],
+    chests: [],
+    bots: [],
+    bolts: [],
+    particles: [],
+  };
+
+  const keys = {};
+  const touchInput = { moveX: 0, moveZ: 0 };
+  let activeQuizChest = null;
+  let toastTimer = null;
+
+  // --- Persistence ---
+  function loadSave() {
+    const saved = window.VsmartCG.loadData("save_v1", null);
+    if (saved) {
+      state.coins = saved.coins ?? 250;
+      state.starsTotal = saved.starsTotal ?? 0;
+      state.quizLevel = saved.quizLevel ?? 1;
+      state.bestWave = saved.bestWave ?? 1;
+      state.lastDailyDay = saved.lastDailyDay ?? 0;
+      state.owned = saved.owned ?? {};
+      if (state.owned.shield_max) {
+        state.maxShield = 100;
+        state.shield = 100;
+      }
+    }
+  }
+
+  function persistSave() {
+    window.VsmartCG.saveData("save_v1", {
+      coins: state.coins,
+      starsTotal: state.starsTotal,
+      quizLevel: state.quizLevel,
+      bestWave: state.bestWave,
+      lastDailyDay: state.lastDailyDay,
+      owned: state.owned,
+    });
+  }
+
+  function showToast(msg) {
+    ui.toast.textContent = msg;
+    ui.toast.classList.remove("hidden");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => ui.toast.classList.add("hidden"), 2200);
+  }
+
+  // --- Voxel World Helpers ---
+  function idx(x, y, z) {
+    return (y * WORLD_SIZE + z) * WORLD_SIZE + x;
+  }
+
+  function inBounds(x, y, z) {
+    return x >= 0 && x < WORLD_SIZE && y >= 0 && y < WORLD_HEIGHT && z >= 0 && z < WORLD_SIZE;
+  }
+
+  function getBlock(x, y, z) {
+    if (!inBounds(x, y, z)) return 0;
+    return voxels[idx(x, y, z)];
+  }
+
+  function setBlock(x, y, z, id, recordUndo = false) {
+    if (!inBounds(x, y, z)) return false;
+    const i = idx(x, y, z);
+    const prev = voxels[i];
+    if (prev === id) return false;
+    if (recordUndo) {
+      undoStack.push({ x, y, z, prev });
+      if (undoStack.length > 60) undoStack.shift();
+    }
+    voxels[i] = id;
+    worldDirty = true;
+    return true;
+  }
+
+  function generateWorld(universe) {
+    voxels.fill(0);
+    undoStack.length = 0;
+    entities.stars = [];
+    entities.chests = [];
+    entities.bots = [];
+    entities.bolts = [];
+    entities.particles = [];
+
+    const isQuiz = universe === "QUIZ";
+    const cx = WORLD_SIZE / 2;
+    const cz = WORLD_SIZE / 2;
+
+    for (let x = 0; x < WORLD_SIZE; x++) {
+      for (let z = 0; z < WORLD_SIZE; z++) {
+        const dx = x - cx;
+        const dz = z - cz;
+        const dist = Math.sqrt(dx * dx + dz * dz);
+        if (dist > 22) continue;
+
+        const hill = Math.floor(
+          6 + Math.sin(x * 0.22) * 1.6 + Math.cos(z * 0.22) * 1.6 +
+          (isQuiz ? Math.sin((x + z) * 0.15) * 1.2 : 0)
+        );
+        const topId = isQuiz ? ((x + z) % 4 === 0 ? 4 : 3) : 1;
+        for (let y = 0; y <= hill; y++) {
+          setBlock(x, y, z, y === hill ? topId : (y < hill - 2 ? 9 : 10));
+        }
+
+        // Pond
+        if (!isQuiz && dx > 5 && dx < 12 && dz > -4 && dz < 4) {
+          setBlock(x, hill, z, 7);
+        }
+      }
+    }
+
+    // Center Spawn Tower / Plaza
+    for (let x = 21; x <= 27; x++) {
+      for (let z = 21; z <= 27; z++) {
+        setBlock(x, 7, z, 3);
+      }
+    }
+    // Trees
+    const treeSpots = [[14, 15], [33, 16], [15, 32], [34, 31], [24, 12]];
+    for (const [tx, tz] of treeSpots) {
+      let ty = WORLD_HEIGHT - 1;
+      while (ty > 1 && getBlock(tx, ty, tz) === 0) ty--;
+      if (ty > 2) {
+        for (let h = 1; h <= 3; h++) setBlock(tx, ty + h, tz, 10);
+        for (let lx = -1; lx <= 1; lx++) {
+          for (let lz = -1; lz <= 1; lz++) {
+            setBlock(tx + lx, ty + 4, tz + lz, 11);
+            if (Math.abs(lx) + Math.abs(lz) <= 1) setBlock(tx + lx, ty + 5, tz + lz, 11);
+          }
+        }
+      }
+    }
+
+    // Stars
+    for (let i = 0; i < 6; i++) {
+      const ang = (i / 6) * Math.PI * 2;
+      const sx = cx + Math.cos(ang) * 12;
+      const sz = cz + Math.sin(ang) * 12;
+      entities.stars.push({ x: sx, y: 10.5, z: sz, collected: false });
+    }
+
+    // Quiz Chests
+    const chestCount = isQuiz ? 5 : 2;
+    for (let i = 0; i < chestCount; i++) {
+      const ang = (i / chestCount) * Math.PI * 2 + 0.5;
+      const qx = cx + Math.cos(ang) * 9;
+      const qz = cz + Math.sin(ang) * 9;
+      entities.chests.push({ x: qx, y: 8.5, z: qz, opened: false });
+    }
+
+    spawnBotWave(3);
+    player.x = cx + 0.5;
+    player.y = 11;
+    player.z = cz + 0.5;
+    player.vx = 0; player.vy = 0; player.vz = 0;
+    player.petX = player.x - 1.5;
+    player.petY = player.y;
+    player.petZ = player.z - 1.5;
+    worldDirty = true;
+  }
+
+  function spawnBotWave(count) {
+    for (let i = 0; i < count; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const r = 10 + Math.random() * 7;
+      entities.bots.push({
+        x: WORLD_SIZE / 2 + Math.cos(ang) * r,
+        y: 10,
+        z: WORLD_SIZE / 2 + Math.sin(ang) * r,
+        hp: 2,
+        popped: false,
+      });
+    }
+  }
+
+  // --- WebGL Mesh & Shaders ---
+  let program, uMvp, uSunDir, uSkyColor, aPos, aCol, aNorm;
+  let worldVbo = null;
+  let worldVertCount = 0;
+  let worldDirty = true;
+
+  let boxVbo = null;
+  let boxVertCount = 0;
+
+  function compileShader(type, src) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    return s;
+  }
+
+  function initGL() {
+    if (!gl) return false;
+    const vs = `
+      attribute vec3 aPos;
+      attribute vec3 aCol;
+      attribute vec3 aNorm;
+      uniform mat4 uMvp;
+      varying vec3 vCol;
+      varying vec3 vNorm;
+      varying float vDepth;
+      void main() {
+        gl_Position = uMvp * vec4(aPos, 1.0);
+        vCol = aCol;
+        vNorm = aNorm;
+        vDepth = gl_Position.w;
+      }
+    `;
+    const fs = `
+      precision mediump float;
+      uniform vec3 uSunDir;
+      uniform vec3 uSkyColor;
+      varying vec3 vCol;
+      varying vec3 vNorm;
+      varying float vDepth;
+      void main() {
+        float diff = max(dot(normalize(vNorm), normalize(uSunDir)), 0.0);
+        float light = 0.45 + 0.55 * diff;
+        vec3 lit = vCol * light;
+        float fog = clamp((vDepth - 24.0) / 48.0, 0.0, 1.0);
+        gl_FragColor = vec4(mix(lit, uSkyColor, fog), 1.0);
+      }
+    `;
+    program = gl.createProgram();
+    gl.attachShader(program, compileShader(gl.VERTEX_SHADER, vs));
+    gl.attachShader(program, compileShader(gl.FRAGMENT_SHADER, fs));
+    gl.linkProgram(program);
+    gl.useProgram(program);
+
+    uMvp = gl.getUniformLocation(program, "uMvp");
+    uSunDir = gl.getUniformLocation(program, "uSunDir");
+    uSkyColor = gl.getUniformLocation(program, "uSkyColor");
+    aPos = gl.getAttribLocation(program, "aPos");
+    aCol = gl.getAttribLocation(program, "aCol");
+    aNorm = gl.getAttribLocation(program, "aNorm");
+
+    gl.enableVertexAttribArray(aPos);
+    gl.enableVertexAttribArray(aCol);
+    gl.enableVertexAttribArray(aNorm);
+    gl.enable(gl.DEPTH_TEST);
+    gl.enable(gl.CULL_FACE);
+
+    worldVbo = gl.createBuffer();
+    boxVbo = gl.createBuffer();
+    buildUnitBox();
+    return true;
+  }
+
+  function pushFace(arr, x, y, z, face, col) {
+    const [r, g, b] = col;
+    const faces = [
+      // +Y top
+      { n: [0, 1, 0], v: [[0,1,1],[1,1,1],[1,1,0],[0,1,0]], shade: 1.0 },
+      // -Y bottom
+      { n: [0,-1, 0], v: [[0,0,0],[1,0,0],[1,0,1],[0,0,1]], shade: 0.65 },
+      // +X right
+      { n: [1, 0, 0], v: [[1,0,1],[1,0,0],[1,1,0],[1,1,1]], shade: 0.85 },
+      // -X left
+      { n: [-1,0, 0], v: [[0,0,0],[0,0,1],[0,1,1],[0,1,0]], shade: 0.85 },
+      // +Z front
+      { n: [0, 0, 1], v: [[0,0,1],[1,0,1],[1,1,1],[0,1,1]], shade: 0.92 },
+      // -Z back
+      { n: [0, 0,-1], v: [[1,0,0],[0,0,0],[0,1,0],[1,1,0]], shade: 0.78 },
+    ];
+    const f = faces[face];
+    const s = f.shade;
+    const order = [0, 1, 2, 0, 2, 3];
+    for (const k of order) {
+      const p = f.v[k];
+      arr.push(x + p[0], y + p[1], z + p[2], r * s, g * s, b * s, f.n[0], f.n[1], f.n[2]);
+    }
+  }
+
+  function buildUnitBox() {
+    const arr = [];
+    for (let f = 0; f < 6; f++) pushFace(arr, -0.5, -0.5, -0.5, f, [1, 1, 1]);
+    gl.bindBuffer(gl.ARRAY_BUFFER, boxVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(arr), gl.STATIC_DRAW);
+    boxVertCount = arr.length / 9;
+  }
+
+  function rebuildWorldMesh() {
+    const arr = [];
+    const dirs = [
+      [0, 1, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]
+    ];
+    for (let y = 0; y < WORLD_HEIGHT; y++) {
+      for (let z = 0; z < WORLD_SIZE; z++) {
+        for (let x = 0; x < WORLD_SIZE; x++) {
+          const id = getBlock(x, y, z);
+          if (id === 0) continue;
+          const col = BLOCKS[id - 1]?.color || [0.8, 0.8, 0.8];
+          for (let f = 0; f < 6; f++) {
+            const [dx, dy, dz] = dirs[f];
+            if (getBlock(x + dx, y + dy, z + dz) === 0) {
+              pushFace(arr, x, y, z, f, col);
+            }
+          }
+        }
+      }
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, worldVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(arr), gl.STATIC_DRAW);
+    worldVertCount = arr.length / 9;
+    worldDirty = false;
+  }
+
+  // Minimal 4x4 Matrix Math
+  function matPerspective(fovRad, aspect, near, far) {
+    const f = 1.0 / Math.tan(fovRad / 2);
+    const nf = 1 / (near - far);
+    return new Float32Array([
+      f / aspect, 0, 0, 0,
+      0, f, 0, 0,
+      0, 0, (far + near) * nf, -1,
+      0, 0, (2 * far * near) * nf, 0,
+    ]);
+  }
+
+  function matLookAt(eye, center, up) {
+    let zx = eye[0] - center[0], zy = eye[1] - center[1], zz = eye[2] - center[2];
+    let len = Math.hypot(zx, zy, zz) || 1;
+    zx /= len; zy /= len; zz /= len;
+    let xx = up[1] * zz - up[2] * zy;
+    let xy = up[2] * zx - up[0] * zz;
+    let xz = up[0] * zy - up[1] * zx;
+    len = Math.hypot(xx, xy, xz) || 1;
+    xx /= len; xy /= len; xz /= len;
+    const yx = zy * xz - zz * xy;
+    const yy = zz * xx - zx * xz;
+    const yz = zx * xy - zy * xx;
+    return new Float32Array([
+      xx, yx, zx, 0,
+      xy, yy, zy, 0,
+      xz, yz, zz, 0,
+      -(xx * eye[0] + xy * eye[1] + xz * eye[2]),
+      -(yx * eye[0] + yy * eye[1] + yz * eye[2]),
+      -(zx * eye[0] + zy * eye[1] + zz * eye[2]),
+      1,
+    ]);
+  }
+
+  function matMul(a, b) {
+    const out = new Float32Array(16);
+    for (let i = 0; i < 4; i++) {
+      for (let j = 0; j < 4; j++) {
+        out[j * 4 + i] =
+          a[i] * b[j * 4] +
+          a[i + 4] * b[j * 4 + 1] +
+          a[i + 8] * b[j * 4 + 2] +
+          a[i + 12] * b[j * 4 + 3];
+      }
+    }
+    return out;
+  }
+
+  function drawBox(vp, x, y, z, sx, sy, sz, col) {
+    const model = new Float32Array([
+      sx, 0, 0, 0,
+      0, sy, 0, 0,
+      0, 0, sz, 0,
+      x, y, z, 1,
+    ]);
+    const mvp = matMul(vp, model);
+    gl.uniformMatrix4fv(uMvp, false, mvp);
+    gl.bindBuffer(gl.ARRAY_BUFFER, boxVbo);
+    gl.disableVertexAttribArray(aCol);
+    gl.vertexAttrib3f(aCol, col[0], col[1], col[2]);
+    gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 36, 0);
+    gl.vertexAttribPointer(aNorm, 3, gl.FLOAT, false, 36, 24);
+    gl.drawArrays(gl.TRIANGLES, 0, boxVertCount);
+    gl.enableVertexAttribArray(aCol);
+  }
+
+  function drawPart(vp, px, py, pz, yaw, ox, oy, oz, sx, sy, sz, col, pitch = 0) {
+    const cy = Math.cos(-yaw), syY = Math.sin(-yaw);
+    const cp = Math.cos(pitch), sp = Math.sin(pitch);
+    // Rotate local offset (ox, oy, oz) around Y by -yaw
+    const wx = px + ox * cy + oz * syY;
+    const wy = py + oy;
+    const wz = pz - ox * syY + oz * cy;
+    // Model = Translate(wx,wy,wz) * RotateY(-yaw) * RotateX(pitch) * Scale(sx,sy,sz)
+    const m00 = cy * sx,         m01 = syY * sp * sy,  m02 = syY * cp * sz;
+    const m10 = 0,               m11 = cp * sy,        m12 = -sp * sz;
+    const m20 = -syY * sx,       m21 = cy * sp * sy,   m22 = cy * cp * sz;
+    const model = new Float32Array([
+      m00, m10, m20, 0,
+      m01, m11, m21, 0,
+      m02, m12, m22, 0,
+      wx,  wy,  wz,  1,
+    ]);
+    const mvp = matMul(vp, model);
+    gl.uniformMatrix4fv(uMvp, false, mvp);
+    gl.bindBuffer(gl.ARRAY_BUFFER, boxVbo);
+    gl.disableVertexAttribArray(aCol);
+    gl.vertexAttrib3f(aCol, col[0], col[1], col[2]);
+    gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 36, 0);
+    gl.vertexAttribPointer(aNorm, 3, gl.FLOAT, false, 36, 24);
+    gl.drawArrays(gl.TRIANGLES, 0, boxVertCount);
+    gl.enableVertexAttribArray(aCol);
+  }
+
+  // --- Raycast for Build / Break ---
+  function raycastBlock(maxDist = 7.0) {
+    const fx = Math.sin(player.yaw) * Math.cos(player.pitch);
+    const fy = -Math.sin(player.pitch);
+    const fz = -Math.cos(player.yaw) * Math.cos(player.pitch);
+    const eyeY = player.y + 1.45;
+    let prevX = Math.floor(player.x), prevY = Math.floor(eyeY), prevZ = Math.floor(player.z);
+
+    for (let t = 0.2; t <= maxDist; t += 0.12) {
+      const rx = Math.floor(player.x + fx * t);
+      const ry = Math.floor(eyeY + fy * t);
+      const rz = Math.floor(player.z + fz * t);
+      if (getBlock(rx, ry, rz) !== 0) {
+        return { hx: rx, hy: ry, hz: rz, px: prevX, py: prevY, pz: prevZ };
+      }
+      prevX = rx; prevY = ry; prevZ = rz;
+    }
+    return null;
+  }
+
+  // --- Actions ---
+  function fireBlaster() {
+    const fx = Math.sin(player.yaw) * Math.cos(player.pitch);
+    const fy = -Math.sin(player.pitch);
+    const fz = -Math.cos(player.yaw) * Math.cos(player.pitch);
+    const speed = state.owned.blaster_mk2 ? 32 : 20;
+    entities.bolts.push({
+      x: player.x, y: player.y + 1.3, z: player.z,
+      vx: fx * speed, vy: fy * speed, vz: fz * speed,
+      life: 1.4,
+    });
+    window.VsmartAudio.playBlaster();
+  }
+
+  function spawnParticles(x, y, z, col, count = 8) {
+    for (let i = 0; i < count; i++) {
+      entities.particles.push({
+        x, y, z,
+        vx: (Math.random() - 0.5) * 6,
+        vy: 2 + Math.random() * 4.5,
+        vz: (Math.random() - 0.5) * 6,
+        col,
+        life: 0.45 + Math.random() * 0.25,
+      });
+    }
+  }
+
+  function handlePrimaryAction() {
+    if (state.screen !== "PLAY" || state.paused || state.adPaused) return;
+    if (state.buildMode) {
+      const hit = raycastBlock();
+      if (hit && hit.hy > 0) {
+        const oldId = getBlock(hit.hx, hit.hy, hit.hz);
+        if (setBlock(hit.hx, hit.hy, hit.hz, 0, true)) {
+          const col = BLOCKS[oldId - 1]?.color || [0.8, 0.8, 0.8];
+          spawnParticles(hit.hx + 0.5, hit.hy + 0.5, hit.hz + 0.5, col, 10);
+          window.VsmartAudio.playBreak();
+          advanceMission("BUILD", 1);
+        }
+      }
+    } else {
+      fireBlaster();
+    }
+  }
+
+  function handleSecondaryAction() {
+    if (state.screen !== "PLAY" || state.paused || state.adPaused) return;
+    // Check nearby Quiz Chest first
+    const nearChest = findNearbyChest();
+    if (nearChest) {
+      openQuizModal(nearChest);
+      return;
+    }
+    if (state.buildMode) {
+      const hit = raycastBlock();
+      if (hit) {
+        const blockId = BLOCKS[state.selectedSlot].id;
+        if (setBlock(hit.px, hit.py, hit.pz, blockId, true)) {
+          window.VsmartAudio.playPlace();
+          advanceMission("BUILD", 1);
+        }
+      }
+    }
+  }
+
+  function findNearbyChest() {
+    for (const c of entities.chests) {
+      if (c.opened) continue;
+      if (Math.hypot(c.x - player.x, c.z - player.z) < 3.2) return c;
+    }
+    return null;
+  }
+
+  function advanceMission(type, amt) {
+    if (state.mission.type !== type) return;
+    state.mission.progress += amt;
+    if (state.mission.progress >= state.mission.goal) {
+      state.coins += state.mission.reward;
+      window.VsmartCG.happytime();
+      window.VsmartAudio.playStar();
+      showToast(`Mission Complete! +${state.mission.reward} Coins`);
+      const nextTypes = ["BOTS", "BUILD", "STARS"];
+      const nextType = nextTypes[(nextTypes.indexOf(type) + 1) % nextTypes.length];
+      state.mission = {
+        type: nextType,
+        progress: 0,
+        goal: nextType === "BOTS" ? 3 : nextType === "BUILD" ? 5 : 2,
+        reward: 65,
+      };
+      persistSave();
+    }
+    syncHud();
+  }
+
+  // --- Physics & Update ---
+  function isSolidAt(x, y, z) {
+    const id = getBlock(Math.floor(x), Math.floor(y), Math.floor(z));
+    return id !== 0 && id !== 7;
+  }
+
+  function update(dt) {
+    if (state.screen !== "PLAY" || state.paused || state.adPaused) return;
+
+    const baseSpeed = state.owned.boots_speed ? 9.5 : 7.0;
+    const speed = keys["ShiftLeft"] ? baseSpeed * 1.4 : baseSpeed;
+    let mx = touchInput.moveX;
+    let mz = touchInput.moveZ;
+    if (keys["KeyW"] || keys["ArrowUp"]) mz -= 1;
+    if (keys["KeyS"] || keys["ArrowDown"]) mz += 1;
+    if (keys["KeyA"] || keys["ArrowLeft"]) mx -= 1;
+    if (keys["KeyD"] || keys["ArrowRight"]) mx += 1;
+
+    const len = Math.hypot(mx, mz);
+    player.isMoving = len > 0.01;
+    if (player.isMoving) {
+      player.walkPhase += dt * 10;
+      mx /= len; mz /= len;
+      const sinY = Math.sin(player.yaw);
+      const cosY = Math.cos(player.yaw);
+      const wx = (mx * cosY - mz * sinY) * speed;
+      const wz = (mx * sinY + mz * cosY) * speed;
+      const nx = player.x + wx * dt;
+      const nz = player.z + wz * dt;
+      if (!isSolidAt(nx, player.y + 0.4, player.z) && !isSolidAt(nx, player.y + 1.4, player.z)) {
+        player.x = nx;
+      }
+      if (!isSolidAt(player.x, player.y + 0.4, nz) && !isSolidAt(player.x, player.y + 1.4, nz)) {
+        player.z = nz;
+      }
+    }
+
+    if (state.flyMode) {
+      player.vy = 0;
+      if (keys["Space"]) player.vy = 6.5;
+      if (keys["KeyC"]) player.vy = -6.5;
+      player.y += player.vy * dt;
+    } else {
+      player.vy -= 22 * dt;
+      const ny = player.y + player.vy * dt;
+      if (player.vy < 0 && isSolidAt(player.x, ny, player.z)) {
+        player.y = Math.floor(ny) + 1;
+        player.vy = 0;
+        player.onGround = true;
+      } else {
+        player.y = ny;
+        player.onGround = false;
+      }
+      if (keys["Space"] && player.onGround) {
+        player.vy = 8.4;
+        player.onGround = false;
+        window.VsmartAudio.playJump();
+      }
+    }
+
+    if (player.y < 1) {
+      player.x = WORLD_SIZE / 2 + 0.5;
+      player.y = 12;
+      player.z = WORLD_SIZE / 2 + 0.5;
+      player.vy = 0;
+    }
+
+    // Pet follow
+    player.petX += (player.x - 1.3 - player.petX) * Math.min(1, dt * 4);
+    player.petZ += (player.z - 1.3 - player.petZ) * Math.min(1, dt * 4);
+    player.petY += (player.y + 0.4 - player.petY) * Math.min(1, dt * 6);
+
+    // Particles
+    for (let i = entities.particles.length - 1; i >= 0; i--) {
+      const p = entities.particles[i];
+      p.vy -= 14 * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.z += p.vz * dt;
+      p.life -= dt;
+      if (p.life <= 0) entities.particles.splice(i, 1);
+    }
+
+    // Stars
+    for (const s of entities.stars) {
+      if (s.collected) continue;
+      if (Math.hypot(s.x - player.x, s.y - (player.y + 1), s.z - player.z) < 1.8) {
+        s.collected = true;
+        state.coins += 25;
+        state.starsTotal += 1;
+        spawnParticles(s.x, s.y, s.z, [1.0, 0.85, 0.15], 12);
+        window.VsmartAudio.playStar();
+        showToast("Star Collected! +25 Coins");
+        advanceMission("STARS", 1);
+        persistSave();
+      }
+    }
+
+    // Bolts
+    for (let i = entities.bolts.length - 1; i >= 0; i--) {
+      const b = entities.bolts[i];
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+      b.z += b.vz * dt;
+      b.life -= dt;
+      if (b.life <= 0 || isSolidAt(b.x, b.y, b.z)) {
+        entities.bolts.splice(i, 1);
+        continue;
+      }
+      for (const bot of entities.bots) {
+        if (bot.popped) continue;
+        if (Math.hypot(bot.x - b.x, bot.y + 0.5 - b.y, bot.z - b.z) < 1.1) {
+          bot.hp -= state.owned.blaster_mk2 ? 2 : 1;
+          entities.bolts.splice(i, 1);
+          ui.crosshair.classList.add("hit");
+          setTimeout(() => ui.crosshair.classList.remove("hit"), 110);
+          if (bot.hp <= 0) {
+            bot.popped = true;
+            state.coins += 15;
+            spawnParticles(bot.x, bot.y + 0.4, bot.z, [0.2, 0.9, 0.4], 14);
+            window.VsmartAudio.playPop();
+            advanceMission("BOTS", 1);
+            persistSave();
+          }
+          break;
+        }
+      }
+    }
+
+    // SlimeBots & Combat Damage
+    if (state.hurtCooldown > 0) state.hurtCooldown -= dt;
+    if (state.hurtCooldown <= 0 && state.shield < state.maxShield) {
+      state.shield = Math.min(state.maxShield, state.shield + 3 * dt);
+    }
+
+    let alive = 0;
+    for (const bot of entities.bots) {
+      if (bot.popped) continue;
+      alive++;
+      const dx = player.x - bot.x;
+      const dz = player.z - bot.z;
+      const d = Math.hypot(dx, dz) || 1;
+      if (d < 14 && d > 1.0) {
+        bot.x += (dx / d) * 2.2 * dt;
+        bot.z += (dz / d) * 2.2 * dt;
+      }
+      if (d < 1.25 && Math.abs(player.y - bot.y) < 1.6 && state.hurtCooldown <= 0) {
+        state.hurtCooldown = 0.9;
+        let dmg = 14;
+        if (state.shield > 0) {
+          const absorbed = Math.min(state.shield, dmg);
+          state.shield -= absorbed;
+          dmg -= absorbed;
+        }
+        if (dmg > 0) state.hp = Math.max(0, state.hp - dmg);
+        ui.hurtFlash.classList.remove("hidden");
+        setTimeout(() => ui.hurtFlash.classList.add("hidden"), 180);
+        window.VsmartAudio.playError();
+        syncHud();
+        if (state.hp <= 0) {
+          triggerGameOver();
+          return;
+        }
+      }
+    }
+    if (alive === 0) {
+      state.wave++;
+      if (state.wave > state.bestWave) {
+        state.bestWave = state.wave;
+        persistSave();
+      }
+      showToast(`Wave ${state.wave} Incoming!`);
+      window.VsmartCG.happytime();
+      if (state.wave % 2 === 0) {
+        window.VsmartCG.requestMidgameAd(() => spawnBotWave(3 + state.wave));
+      } else {
+        spawnBotWave(3 + state.wave);
+      }
+    }
+
+    ui.interactPrompt.classList.toggle("hidden", !findNearbyChest());
+  }
+
+  // --- Render ---
+  let lastTime = performance.now();
+  let fpsCount = 0;
+  let fpsAccum = 0;
+
+  function render(now) {
+    requestAnimationFrame(render);
+    const dt = Math.min(0.05, (now - lastTime) / 1000);
+    lastTime = now;
+
+    fpsCount++;
+    fpsAccum += dt;
+    if (fpsAccum >= 0.5) {
+      state.fps = Math.round(fpsCount / fpsAccum);
+      ui.hudFps.textContent = `${state.fps} FPS`;
+      fpsCount = 0;
+      fpsAccum = 0;
+    }
+
+    update(dt);
+
+    if (!gl) return;
+    if (canvas.width !== window.innerWidth || canvas.height !== window.innerHeight) {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+      gl.viewport(0, 0, canvas.width, canvas.height);
+    }
+
+    if (worldDirty) rebuildWorldMesh();
+
+    const skyPalettes = {
+      DAY: { sky: [0.45, 0.76, 0.98], sun: [0.5, 0.85, 0.35] },
+      SUNSET: { sky: [0.92, 0.52, 0.38], sun: [0.8, 0.35, 0.25] },
+      NIGHT: { sky: [0.06, 0.10, 0.22], sun: [0.2, 0.45, 0.65] },
+    };
+    const pal = skyPalettes[state.timeOfDay] || skyPalettes.DAY;
+    gl.clearColor(pal.sky[0], pal.sky[1], pal.sky[2], 1.0);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+    const proj = matPerspective(Math.PI / 3, canvas.width / Math.max(1, canvas.height), 0.1, 120);
+    let eye, center;
+    if (state.screen === "PLAY") {
+      const fx = Math.sin(player.yaw) * Math.cos(player.pitch);
+      const fy = -Math.sin(player.pitch);
+      const fz = -Math.cos(player.yaw) * Math.cos(player.pitch);
+      if (state.firstPerson) {
+        eye = [player.x, player.y + 1.45, player.z];
+        center = [eye[0] + fx, eye[1] + fy, eye[2] + fz];
+      } else {
+        center = [player.x, player.y + 1.2, player.z];
+        eye = [center[0] - fx * 5.2, center[1] - fy * 5.2 + 0.8, center[2] - fz * 5.2];
+      }
+    } else {
+      const ang = now * 0.0003;
+      center = [WORLD_SIZE / 2, 8, WORLD_SIZE / 2];
+      eye = [center[0] + Math.cos(ang) * 22, 18, center[2] + Math.sin(ang) * 22];
+    }
+
+    const view = matLookAt(eye, center, [0, 1, 0]);
+    const vp = matMul(proj, view);
+
+    gl.useProgram(program);
+    gl.uniform3f(uSunDir, pal.sun[0], pal.sun[1], pal.sun[2]);
+    gl.uniform3f(uSkyColor, pal.sky[0], pal.sky[1], pal.sky[2]);
+    gl.uniformMatrix4fv(uMvp, false, vp);
+
+    // Sky Sun/Moon Orb & Drifting Voxel Clouds
+    const orbCol = state.timeOfDay === "NIGHT" ? [0.88, 0.92, 1.0] : (state.timeOfDay === "SUNSET" ? [1.0, 0.55, 0.25] : [1.0, 0.94, 0.55]);
+    drawBox(vp, WORLD_SIZE * 0.5 + pal.sun[0] * 35, 32, WORLD_SIZE * 0.5 + pal.sun[2] * 35, 4.0, 4.0, 4.0, orbCol);
+    const cloudCol = state.timeOfDay === "NIGHT" ? [0.22, 0.28, 0.42] : [0.96, 0.98, 1.0];
+    for (let c = 0; c < 5; c++) {
+      const cx = ((c * 14 + now * 0.0012) % 60) - 6;
+      const cz = 8 + c * 9;
+      drawBox(vp, cx, 23 + (c % 2), cz, 5.5, 1.0, 3.2, cloudCol);
+    }
+
+    // World
+    gl.bindBuffer(gl.ARRAY_BUFFER, worldVbo);
+    gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 36, 0);
+    gl.vertexAttribPointer(aCol, 3, gl.FLOAT, false, 36, 12);
+    gl.vertexAttribPointer(aNorm, 3, gl.FLOAT, false, 36, 24);
+    gl.drawArrays(gl.TRIANGLES, 0, worldVertCount);
+
+    // Build Mode Target Block Highlight
+    if (state.screen === "PLAY" && state.buildMode) {
+      const hit = raycastBlock();
+      if (hit) {
+        drawBox(vp, hit.hx + 0.5, hit.hy + 0.5, hit.hz + 0.5, 1.04, 1.04, 1.04, [1.0, 0.92, 0.3]);
+      }
+    }
+
+    // Unique Multi-Part 3D Player Avatar (faces yaw, articulated limbs, visor cap, jetpack, blaster!)
+    if (state.screen === "PLAY" && !state.firstPerson) {
+      const limbSwing = player.isMoving ? Math.sin(player.walkPhase) * 0.55 : Math.sin(now * 0.002) * 0.04;
+      const idleBob = player.isMoving ? Math.abs(Math.sin(player.walkPhase)) * 0.05 : Math.sin(now * 0.003) * 0.02;
+      const px = player.x, py = player.y + idleBob, pz = player.z, yw = player.yaw;
+      const bootCol = state.owned.boots_speed ? [0.15, 0.90, 1.0] : [0.95, 0.38, 0.30];
+      // Legs & Shoes
+      drawPart(vp, px, py, pz, yw, -0.13, 0.34, 0, 0.20, 0.44, 0.22, [0.18, 0.27, 0.42], limbSwing);
+      drawPart(vp, px, py, pz, yw,  0.13, 0.34, 0, 0.20, 0.44, 0.22, [0.18, 0.27, 0.42], -limbSwing);
+      drawPart(vp, px, py, pz, yw, -0.13, 0.09, -0.03, 0.22, 0.16, 0.28, bootCol, limbSwing);
+      drawPart(vp, px, py, pz, yw,  0.13, 0.09, -0.03, 0.22, 0.16, 0.28, bootCol, -limbSwing);
+      // Torso Jacket, Collar & Gold Belt
+      drawPart(vp, px, py, pz, yw, 0, 0.84, 0, 0.52, 0.56, 0.30, [0.12, 0.55, 0.96]);
+      drawPart(vp, px, py, pz, yw, 0, 0.86, -0.15, 0.22, 0.44, 0.04, [0.96, 0.97, 1.0]);
+      drawPart(vp, px, py, pz, yw, 0, 0.59, 0, 0.54, 0.09, 0.32, [0.22, 0.24, 0.30]);
+      drawPart(vp, px, py, pz, yw, 0, 0.59, -0.16, 0.14, 0.09, 0.04, [1.0, 0.82, 0.20]);
+      // Explorer Jetpack + Thrusters
+      drawPart(vp, px, py, pz, yw, 0, 0.86, 0.20, 0.36, 0.42, 0.16, [0.26, 0.32, 0.44]);
+      const thrustCol = state.flyMode ? [0.25, 0.95, 1.0] : [0.95, 0.55, 0.15];
+      drawPart(vp, px, py, pz, yw, -0.10, 0.64, 0.22, 0.10, 0.10, 0.10, thrustCol);
+      drawPart(vp, px, py, pz, yw,  0.10, 0.64, 0.22, 0.10, 0.10, 0.10, thrustCol);
+      // Articulated Arms & Hands
+      drawPart(vp, px, py, pz, yw, -0.35, 0.85, 0, 0.16, 0.46, 0.18, [0.10, 0.48, 0.88], -limbSwing);
+      drawPart(vp, px, py, pz, yw, -0.35, 0.58, 0, 0.14, 0.12, 0.14, [0.95, 0.76, 0.61], -limbSwing);
+      const rightArmPitch = state.buildMode ? -0.45 : -0.75 + limbSwing * 0.35;
+      drawPart(vp, px, py, pz, yw,  0.35, 0.85, -0.05, 0.16, 0.46, 0.18, [0.10, 0.48, 0.88], rightArmPitch);
+      // Held Sci-Fi Blaster (Play) or Selected Block (Build)
+      if (state.buildMode) {
+        const bCol = BLOCKS[state.selectedSlot]?.color || [0.8, 0.8, 0.8];
+        drawPart(vp, px, py, pz, yw, 0.36, 0.72, -0.34, 0.20, 0.20, 0.20, bCol);
+      } else {
+        const blCol = state.owned.blaster_mk2 ? [1.0, 0.72, 0.15] : [0.22, 0.88, 1.0];
+        drawPart(vp, px, py, pz, yw, 0.36, 0.76, -0.32, 0.10, 0.12, 0.34, [0.20, 0.24, 0.32]);
+        drawPart(vp, px, py, pz, yw, 0.36, 0.78, -0.46, 0.08, 0.08, 0.14, blCol);
+      }
+      // Head, Hair, Expressive Eyes, Visor Cap
+      drawPart(vp, px, py, pz, yw, 0, 1.36, 0, 0.44, 0.44, 0.44, [0.95, 0.76, 0.61]);
+      drawPart(vp, px, py, pz, yw, -0.10, 1.38, -0.22, 0.09, 0.09, 0.04, [1.0, 1.0, 1.0]);
+      drawPart(vp, px, py, pz, yw,  0.10, 1.38, -0.22, 0.09, 0.09, 0.04, [1.0, 1.0, 1.0]);
+      drawPart(vp, px, py, pz, yw, -0.10, 1.38, -0.23, 0.05, 0.06, 0.04, [0.10, 0.12, 0.18]);
+      drawPart(vp, px, py, pz, yw,  0.10, 1.38, -0.23, 0.05, 0.06, 0.04, [0.10, 0.12, 0.18]);
+      drawPart(vp, px, py, pz, yw,  0, 1.24, -0.22, 0.14, 0.04, 0.03, [0.78, 0.36, 0.32]);
+      drawPart(vp, px, py, pz, yw,  0, 1.44, 0.04, 0.48, 0.24, 0.46, [0.28, 0.18, 0.12]);
+      drawPart(vp, px, py, pz, yw,  0, 1.56, 0, 0.50, 0.14, 0.50, [1.0, 0.38, 0.30]);
+      drawPart(vp, px, py, pz, yw,  0, 1.52, -0.26, 0.46, 0.06, 0.16, [0.25, 0.92, 1.0]);
+    }
+
+    // Multi-Part 3D Pet Companion (Body, Head, Floppy Ears, Wagging Tail, Eyes)
+    {
+      const petCol = state.owned.pet_dragon ? [1.0, 0.78, 0.20] : [0.95, 0.70, 0.38];
+      const petAccent = state.owned.pet_dragon ? [1.0, 0.42, 0.18] : [0.42, 0.26, 0.16];
+      const pBob = Math.sin(now * 0.007) * 0.06;
+      const tailWag = Math.sin(now * 0.015) * 0.35;
+      const ptx = player.petX, pty = player.petY + pBob, ptz = player.petZ, pyaw = player.yaw;
+      drawPart(vp, ptx, pty, ptz, pyaw, 0, 0.16, 0, 0.34, 0.26, 0.46, petCol);
+      drawPart(vp, ptx, pty, ptz, pyaw, 0, 0.36, -0.22, 0.30, 0.26, 0.28, petCol);
+      drawPart(vp, ptx, pty, ptz, pyaw, -0.15, 0.38, -0.18, 0.08, 0.18, 0.10, petAccent);
+      drawPart(vp, ptx, pty, ptz, pyaw,  0.15, 0.38, -0.18, 0.08, 0.18, 0.10, petAccent);
+      drawPart(vp, ptx, pty, ptz, pyaw, -0.07, 0.38, -0.36, 0.06, 0.06, 0.04, [0.1, 0.1, 0.15]);
+      drawPart(vp, ptx, pty, ptz, pyaw,  0.07, 0.38, -0.36, 0.06, 0.06, 0.04, [0.1, 0.1, 0.15]);
+      drawPart(vp, ptx, pty, ptz, pyaw, 0, 0.24, 0.28, 0.08, 0.18, 0.08, petAccent, 0.5 + tailWag);
+    }
+
+    // Stars, Chests, Animated SlimeBots, Bolts, Particles
+    const bob = Math.sin(now * 0.004) * 0.25;
+    for (const s of entities.stars) {
+      if (!s.collected) drawBox(vp, s.x, s.y + bob, s.z, 0.55, 0.55, 0.55, [1.0, 0.85, 0.15]);
+    }
+    for (const c of entities.chests) {
+      drawBox(vp, c.x, c.y, c.z, 0.85, 0.75, 0.85, c.opened ? [0.45, 0.45, 0.5] : [0.55, 0.35, 0.95]);
+    }
+    for (let idxBot = 0; idxBot < entities.bots.length; idxBot++) {
+      const bot = entities.bots[idxBot];
+      if (!bot.popped) {
+        const hop = Math.abs(Math.sin(now * 0.005 + idxBot)) * 0.35;
+        drawBox(vp, bot.x, bot.y + hop, bot.z, 0.82, 0.74, 0.82, [0.2, 0.88, 0.38]);
+        drawBox(vp, bot.x, bot.y + hop + 0.45, bot.z, 0.50, 0.22, 0.50, [0.12, 0.68, 0.28]);
+      }
+    }
+    for (const b of entities.bolts) {
+      drawBox(vp, b.x, b.y, b.z, 0.25, 0.25, 0.25, [0.2, 0.95, 1.0]);
+    }
+    for (const p of entities.particles) {
+      drawBox(vp, p.x, p.y, p.z, 0.20, 0.20, 0.20, p.col);
+    }
+  }
+
+  function triggerGameOver() {
+    state.paused = true;
+    if (document.pointerLockElement) document.exitPointerLock();
+    window.VsmartCG.gameplayStop();
+    ui.goWave.textContent = state.wave;
+    ui.gameover.classList.remove("hidden");
+  }
+
+  // --- UI & Modals ---
+  function syncHud() {
+    ui.lobbyCoins.textContent = state.coins;
+    ui.lobbyStars.textContent = state.starsTotal;
+    ui.lobbyLevel.textContent = state.quizLevel;
+    ui.lobbyWave.textContent = state.bestWave;
+    const today = Math.floor(Date.now() / 86400000);
+    const dailyReady = state.lastDailyDay < today;
+    ui.btnDailyBonus.disabled = !dailyReady;
+    ui.btnDailyBonus.textContent = dailyReady ? "Daily Bonus: +50 Coins" : "Daily Claimed";
+    ui.hudCoins.textContent = state.coins;
+    ui.hudHp.textContent = Math.ceil(state.hp);
+    ui.hudShield.textContent = Math.ceil(state.shield);
+    ui.hudWave.textContent = state.wave;
+    ui.shopCoins.textContent = state.coins;
+    const m = state.mission;
+    const mName = m.type === "BOTS" ? "Pop SlimeBots" : m.type === "BUILD" ? "Place/Break Blocks" : "Collect Stars";
+    ui.hudMission.textContent = `${mName} (${m.progress}/${m.goal})`;
+    ui.btnMode.textContent = `Mode: ${state.buildMode ? "BUILD" : "PLAY"}`;
+    ui.btnFly.textContent = `Fly: ${state.flyMode ? "ON" : "OFF"}`;
+    ui.btnTime.textContent = `Time: ${state.timeOfDay}`;
+    ui.btnCam.textContent = state.firstPerson ? "1st Person" : "3rd Person";
+  }
+
+  function renderHotbar() {
+    ui.hotbar.innerHTML = "";
+    BLOCKS.slice(0, 8).forEach((b, i) => {
+      const div = document.createElement("div");
+      div.className = "slot" + (i === state.selectedSlot ? " active" : "");
+      const [r, g, bl] = b.color.map((v) => Math.round(v * 255));
+      div.style.background = `rgb(${r},${g},${bl})`;
+      div.textContent = `${i + 1}`;
+      div.title = b.name;
+      div.onclick = () => {
+        state.selectedSlot = i;
+        renderHotbar();
+      };
+      ui.hotbar.appendChild(div);
+    });
+  }
+
+  function openShop() {
+    window.VsmartCG.gameplayStop();
+    ui.shopList.innerHTML = "";
+    for (const item of SHOP_ITEMS) {
+      const owned = !!state.owned[item.id];
+      const row = document.createElement("div");
+      row.className = "shop-item";
+      row.innerHTML = `<div><strong>${item.name}</strong><div style="font-size:12px;color:#cbd5e1">${item.desc}</div></div>`;
+      const btn = document.createElement("button");
+      btn.className = "action-btn " + (owned ? "" : "primary");
+      btn.textContent = owned ? "Owned" : `${item.cost} Coins`;
+      btn.disabled = owned;
+      btn.onclick = () => {
+        if (state.coins < item.cost) {
+          window.VsmartAudio.playError();
+          showToast("Not enough coins! Watch an Ad for +100 Coins.");
+          return;
+        }
+        state.coins -= item.cost;
+        state.owned[item.id] = true;
+        if (item.id === "shield_max") {
+          state.maxShield = 100;
+          state.shield = 100;
+        }
+        window.VsmartAudio.playStar();
+        persistSave();
+        syncHud();
+        openShop();
+      };
+      row.appendChild(btn);
+      ui.shopList.appendChild(row);
+    }
+    ui.shop.classList.remove("hidden");
+  }
+
+  function openQuizModal(chest) {
+    activeQuizChest = chest;
+    if (document.pointerLockElement) document.exitPointerLock();
+    window.VsmartCG.gameplayStop();
+    const q = QUIZ_BANK[Math.floor(Math.random() * QUIZ_BANK.length)];
+    ui.quizCategory.textContent = q.cat;
+    ui.quizQuestion.textContent = q.q;
+    ui.quizFeedback.classList.add("hidden");
+    ui.btnQuizClose.classList.add("hidden");
+    ui.quizOptions.innerHTML = "";
+    q.opts.forEach((opt, i) => {
+      const btn = document.createElement("button");
+      btn.className = "quiz-opt";
+      btn.textContent = opt;
+      btn.onclick = () => {
+        const ok = i === q.ans;
+        chest.opened = true;
+        ui.quizFeedback.classList.remove("hidden");
+        ui.btnQuizClose.classList.remove("hidden");
+        if (ok) {
+          const reward = state.universe === "QUIZ" ? 70 : 40;
+          state.coins += reward;
+          state.quizLevel += 1;
+          ui.quizFeedback.textContent = `Correct! +${reward} Coins!`;
+          ui.quizFeedback.style.color = "#86efac";
+          window.VsmartCG.happytime();
+          window.VsmartAudio.playStar();
+          persistSave();
+          syncHud();
+        } else {
+          ui.quizFeedback.textContent = `Not quite! Answer: ${q.opts[q.ans]}`;
+          ui.quizFeedback.style.color = "#fca5a5";
+          window.VsmartAudio.playError();
+        }
+      };
+      ui.quizOptions.appendChild(btn);
+    });
+    ui.quiz.classList.remove("hidden");
+  }
+
+  function startUniverse(universe) {
+    const enter = () => {
+      state.universe = universe;
+      state.screen = "PLAY";
+      state.paused = false;
+      generateWorld(universe);
+      ui.lobby.classList.add("hidden");
+      ui.hud.classList.remove("hidden");
+      if (state.isTouchDevice) ui.touchControls.classList.remove("hidden");
+      window.VsmartCG.clearBanners();
+      window.VsmartAudio.startAmbient();
+      syncHud();
+      renderHotbar();
+      window.VsmartCG.gameplayStart();
+    };
+    if (state.screen === "PLAY") {
+      window.VsmartCG.requestMidgameAd(enter);
+    } else {
+      enter();
+    }
+  }
+
+  // --- Controls Binding ---
+  function bindEvents() {
+    document.getElementById("btn-play-normal").onclick = () => startUniverse("NORMAL");
+    document.getElementById("btn-play-quiz").onclick = () => startUniverse("QUIZ");
+    document.getElementById("btn-open-shop").onclick = openShop;
+    document.getElementById("btn-hud-shop").onclick = openShop;
+    document.getElementById("btn-shop-close").onclick = () => {
+      ui.shop.classList.add("hidden");
+      if (state.screen === "PLAY" && !state.paused) window.VsmartCG.gameplayStart();
+    };
+
+    ui.btnDailyBonus.onclick = () => {
+      const today = Math.floor(Date.now() / 86400000);
+      if (state.lastDailyDay >= today) return;
+      state.lastDailyDay = today;
+      state.coins += 50;
+      window.VsmartAudio.playStar();
+      window.VsmartCG.happytime();
+      persistSave();
+      syncHud();
+      showToast("Daily Bonus Claimed! +50 Coins");
+    };
+
+    const grantAdCoins = () => {
+      window.VsmartCG.requestRewardedAd(() => {
+        state.coins += 100;
+        persistSave();
+        syncHud();
+        showToast("+100 Coins Rewarded!");
+      });
+    };
+    document.getElementById("btn-reward-coins").onclick = grantAdCoins;
+    document.getElementById("btn-shop-ad").onclick = grantAdCoins;
+
+    document.getElementById("btn-pause-reward").onclick = () => {
+      window.VsmartCG.requestRewardedAd(() => {
+        state.shield = state.maxShield;
+        state.coins += 75;
+        persistSave();
+        syncHud();
+        showToast("Full Shield + 75 Coins!");
+      });
+    };
+
+    const toggleMute = () => {
+      const m = window.VsmartAudio.toggleMute();
+      const label = `Sound: ${m ? "OFF" : "ON"}`;
+      ui.btnHudMute.textContent = label;
+      ui.btnLobbyMute.textContent = label;
+    };
+    ui.btnHudMute.onclick = toggleMute;
+    ui.btnLobbyMute.onclick = toggleMute;
+
+    ui.btnMode.onclick = () => { state.buildMode = !state.buildMode; syncHud(); };
+    ui.btnFly.onclick = () => { state.flyMode = !state.flyMode; syncHud(); };
+    ui.btnTime.onclick = () => {
+      const order = ["DAY", "SUNSET", "NIGHT"];
+      state.timeOfDay = order[(order.indexOf(state.timeOfDay) + 1) % order.length];
+      syncHud();
+    };
+    ui.btnCam.onclick = () => { state.firstPerson = !state.firstPerson; syncHud(); };
+    document.getElementById("btn-fullscreen").onclick = () => {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen?.().catch(() => {});
+      } else {
+        document.exitFullscreen?.().catch(() => {});
+      }
+    };
+
+    document.getElementById("btn-pause").onclick = () => {
+      state.paused = true;
+      ui.pause.classList.remove("hidden");
+      if (document.pointerLockElement) document.exitPointerLock();
+      window.VsmartCG.gameplayStop();
+    };
+    document.getElementById("btn-resume").onclick = () => {
+      state.paused = false;
+      ui.pause.classList.add("hidden");
+      window.VsmartCG.gameplayStart();
+    };
+    document.getElementById("btn-spawn-wave").onclick = () => {
+      spawnBotWave(4);
+      state.paused = false;
+      ui.pause.classList.add("hidden");
+      window.VsmartCG.gameplayStart();
+    };
+    document.getElementById("btn-undo").onclick = () => {
+      const u = undoStack.pop();
+      if (u) setBlock(u.x, u.y, u.z, u.prev, false);
+    };
+    document.getElementById("btn-back-lobby").onclick = () => {
+      state.screen = "LOBBY";
+      state.paused = false;
+      ui.pause.classList.add("hidden");
+      ui.hud.classList.add("hidden");
+      ui.lobby.classList.remove("hidden");
+      window.VsmartCG.gameplayStop();
+      window.VsmartCG.requestBanner("cg-banner-container");
+      syncHud();
+    };
+    ui.btnQuizClose.onclick = () => {
+      ui.quiz.classList.add("hidden");
+      if (state.screen === "PLAY" && !state.paused) window.VsmartCG.gameplayStart();
+    };
+
+    document.getElementById("btn-revive-ad").onclick = () => {
+      window.VsmartCG.requestRewardedAd(() => {
+        state.hp = state.maxHp;
+        state.shield = state.maxShield;
+        state.hurtCooldown = 2.0;
+        state.paused = false;
+        ui.gameover.classList.add("hidden");
+        // Push nearby bots back for safe revive
+        for (const bot of entities.bots) {
+          if (!bot.popped && Math.hypot(bot.x - player.x, bot.z - player.z) < 6) {
+            bot.x += 5;
+          }
+        }
+        syncHud();
+        window.VsmartCG.gameplayStart();
+        showToast("Revived with Full HP & Shield!");
+      });
+    };
+    document.getElementById("btn-restart-world").onclick = () => {
+      state.hp = state.maxHp;
+      state.shield = state.maxShield;
+      state.wave = 1;
+      state.paused = false;
+      ui.gameover.classList.add("hidden");
+      startUniverse(state.universe);
+    };
+    document.getElementById("btn-go-lobby").onclick = () => {
+      state.hp = state.maxHp;
+      state.shield = state.maxShield;
+      state.wave = 1;
+      state.screen = "LOBBY";
+      state.paused = false;
+      ui.gameover.classList.add("hidden");
+      ui.hud.classList.add("hidden");
+      ui.lobby.classList.remove("hidden");
+      window.VsmartCG.gameplayStop();
+      window.VsmartCG.requestBanner("cg-banner-container");
+      syncHud();
+    };
+
+    // Desktop Mouse & Pointer Lock
+    canvas.addEventListener("mousedown", (e) => {
+      if (state.screen !== "PLAY" || state.paused || state.adPaused) return;
+      if (!state.isTouchDevice && document.pointerLockElement !== canvas) {
+        canvas.requestPointerLock?.();
+        return;
+      }
+      if (e.button === 0) handlePrimaryAction();
+      if (e.button === 2) handleSecondaryAction();
+    });
+    canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+    window.addEventListener("mousemove", (e) => {
+      if (document.pointerLockElement === canvas && state.screen === "PLAY" && !state.paused) {
+        player.yaw += e.movementX * 0.0025;
+        player.pitch = Math.max(-1.2, Math.min(1.2, player.pitch + e.movementY * 0.0025));
+      }
+    });
+
+    // Keyboard
+    window.addEventListener("keydown", (e) => {
+      keys[e.code] = true;
+      if (state.screen !== "PLAY") return;
+      if (e.code === "KeyB") { state.buildMode = !state.buildMode; syncHud(); }
+      if (e.code === "KeyF") { state.flyMode = !state.flyMode; syncHud(); }
+      if (e.code === "KeyE") handleSecondaryAction();
+      if (e.code === "KeyZ") {
+        const u = undoStack.pop();
+        if (u) setBlock(u.x, u.y, u.z, u.prev, false);
+      }
+      if (e.code === "Escape" || e.code === "KeyP") {
+        if (!state.paused) document.getElementById("btn-pause").click();
+      }
+      if (e.code.startsWith("Digit")) {
+        const n = parseInt(e.code.replace("Digit", ""), 10) - 1;
+        if (n >= 0 && n < 8) { state.selectedSlot = n; renderHotbar(); }
+      }
+    });
+    window.addEventListener("keyup", (e) => { keys[e.code] = false; });
+
+    // Mobile Touch Joystick & Look
+    const jZone = document.getElementById("joystick-zone");
+    const jKnob = document.getElementById("joystick-knob");
+    jZone.addEventListener("touchmove", (e) => {
+      e.preventDefault();
+      const t = e.touches[0];
+      const rect = jZone.getBoundingClientRect();
+      const dx = Math.max(-35, Math.min(35, t.clientX - (rect.left + rect.width / 2)));
+      const dy = Math.max(-35, Math.min(35, t.clientY - (rect.top + rect.height / 2)));
+      jKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+      touchInput.moveX = dx / 35;
+      touchInput.moveZ = dy / 35;
+    });
+    jZone.addEventListener("touchend", () => {
+      jKnob.style.transform = "translate(0, 0)";
+      touchInput.moveX = 0;
+      touchInput.moveZ = 0;
+    });
+
+    let lastTouch = null;
+    canvas.addEventListener("touchstart", (e) => { lastTouch = e.touches[0]; });
+    canvas.addEventListener("touchmove", (e) => {
+      if (!lastTouch || state.screen !== "PLAY") return;
+      const t = e.touches[0];
+      player.yaw += (t.clientX - lastTouch.clientX) * 0.006;
+      player.pitch = Math.max(-1.2, Math.min(1.2, player.pitch + (t.clientY - lastTouch.clientY) * 0.006));
+      lastTouch = t;
+    });
+
+    document.getElementById("touch-jump").ontouchstart = (e) => { e.preventDefault(); keys["Space"] = true; };
+    document.getElementById("touch-jump").ontouchend = () => { keys["Space"] = false; };
+    document.getElementById("touch-primary").ontouchstart = (e) => { e.preventDefault(); handlePrimaryAction(); };
+    document.getElementById("touch-secondary").ontouchstart = (e) => { e.preventDefault(); handleSecondaryAction(); };
+
+    // CrazyGames Ad Pause/Resume Hooks
+    window.VsmartCG.onPauseForAd = () => {
+      state.adPaused = true;
+      window.VsmartAudio.setAdMuted(true);
+    };
+    window.VsmartCG.onResumeAfterAd = () => {
+      state.adPaused = false;
+      window.VsmartAudio.setAdMuted(false);
+    };
+  }
+
+  async function boot() {
+    await window.VsmartCG.init();
+    ui.loadingFill.style.width = "65%";
+    loadSave();
+    initGL();
+    generateWorld("NORMAL");
+    bindEvents();
+    ui.loadingFill.style.width = "100%";
+    setTimeout(() => {
+      ui.loading.classList.add("hidden");
+      ui.lobby.classList.remove("hidden");
+      state.screen = "LOBBY";
+      syncHud();
+      window.VsmartCG.loadingStop();
+      window.VsmartCG.requestBanner("cg-banner-container");
+    }, 350);
+    requestAnimationFrame(render);
+  }
+
+  boot();
+})();

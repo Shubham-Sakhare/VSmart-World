@@ -175,7 +175,7 @@ data class ParentSettings(
     val safeEmotesOnly: Boolean = true,
     val allowWorldDiscovery: Boolean = true,
     val allowUserPublishing: Boolean = false,
-    val minutesPlayedToday: Int = 4,
+    val minutesPlayedToday: Int = 0,
     val reportsCount: Int = 0
 )
 

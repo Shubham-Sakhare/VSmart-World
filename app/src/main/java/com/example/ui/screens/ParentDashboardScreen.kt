@@ -47,6 +47,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.example.data.ParentSecurity
 import com.example.model.ModerationStatus
 import com.example.model.ParentSettings
 import com.example.model.WorldSummary
@@ -117,7 +118,7 @@ fun ParentDashboardScreen(
                     )
                     Spacer(Modifier.height(12.dp))
                     Button(onClick = {
-                        if (pinEntry == ps.pinCode) unlocked = true else pinError = true
+                        if (ParentSecurity.verifyPin(pinEntry, ps.pinCode)) unlocked = true else pinError = true
                     }) {
                         Text("Unlock Dashboard", fontFamily = FredokaFontFamily)
                     }
@@ -152,7 +153,24 @@ fun ParentDashboardScreen(
                                     .height(10.dp)
                                     .clip(RoundedCornerShape(10.dp))
                             )
-                            Text("Used today: ${ps.minutesPlayedToday} min", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    "Used today: ${ps.minutesPlayedToday} min",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (ps.minutesPlayedToday > 0) {
+                                    OutlinedButton(onClick = {
+                                        onUpdateParentSettings { s -> s.copy(minutesPlayedToday = 0) }
+                                    }) {
+                                        Text("Reset Today")
+                                    }
+                                }
+                            }
                             Slider(
                                 value = ps.dailyLimitMinutes.toFloat(),
                                 onValueChange = { onUpdateParentSettings { s -> s.copy(dailyLimitMinutes = it.toInt()) } },
@@ -271,10 +289,16 @@ fun ParentDashboardScreen(
                                 )
                                 Button(onClick = {
                                     if (newPinDraft.length == 4) {
-                                        onUpdateParentSettings { s -> s.copy(pinCode = newPinDraft) }
+                                        onUpdateParentSettings { s -> s.copy(pinCode = ParentSecurity.hashPin(newPinDraft)) }
                                         newPinDraft = ""
                                     }
                                 }) { Text("Save") }
+                                if (ps.pinCode.isNotEmpty()) {
+                                    OutlinedButton(onClick = {
+                                        onUpdateParentSettings { s -> s.copy(pinCode = "") }
+                                        newPinDraft = ""
+                                    }) { Text("Clear", color = CoralPop) }
+                                }
                             }
                         }
                     }

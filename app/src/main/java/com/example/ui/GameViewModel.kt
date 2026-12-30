@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.GameSaveStore
 import com.example.data.InventoryItemEntity
+import com.example.data.ParentSecurity
 import com.example.data.PetProgressEntity
 import com.example.data.PlayerProfileEntity
 import com.example.data.QuizProgressEntity
@@ -49,6 +50,7 @@ import com.example.model.PetType
 import com.example.model.QuizBank
 import com.example.model.QuizCategory
 import com.example.model.QuizDifficulty
+import com.example.model.QuizEvaluator
 import com.example.model.QuizFeedback
 import com.example.model.QuizQuestion
 import com.example.model.QuizStats
@@ -197,8 +199,17 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     private var activeChestRef: QuizChest? = null
     private val saveMutex = Mutex()
     private val isOpeningWorld = AtomicBoolean(false)
+    private var playtimeSecondsAccum: Int = saveStore.loadPlaytimeSecondsAccum()
+    private var lastCheckedPlaytimeEpochDay: Long = saveStore.loadPlaytimeEpochDay()
 
     init {
+        val loadedSettings = saveStore.loadGameSettings()
+        soundManager.soundEnabled = loadedSettings.soundEffects
+        soundManager.hapticsEnabled = loadedSettings.hapticsEnabled
+        soundManager.musicVolume = loadedSettings.musicVolume
+        soundManager.musicEnabled = loadedSettings.musicEnabled
+        _uiState.update { it.copy(settings = loadedSettings) }
+
         // Wire instant debounced autosave whenever ANY block changes (build, mine, stamp, undo, redo, or blaster!)
         voxelWorld.onEditsChanged = {
             unsavedEdits = true
@@ -240,7 +251,22 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
             }
             launch { repo.pets.collect { pets -> _uiState.update { it.copy(pets = pets) } } }
             launch { repo.missions.collect { missions -> _uiState.update { it.copy(missions = missions) } } }
-            launch { repo.parentSettings.collect { ps -> _uiState.update { it.copy(parentSettings = ps) } } }
+            launch {
+                repo.parentSettings.collect { ps ->
+                    val today = System.currentTimeMillis() / 86_400_000L
+                    if (lastCheckedPlaytimeEpochDay != today) {
+                        lastCheckedPlaytimeEpochDay = today
+                        saveStore.savePlaytimeEpochDay(today)
+                        if (ps.minutesPlayedToday != 0) {
+                            playtimeSecondsAccum = 0
+                            saveStore.savePlaytimeSecondsAccum(0)
+                            repo.saveParentSettings(ps.copy(minutesPlayedToday = 0))
+                            return@collect
+                        }
+                    }
+                    _uiState.update { it.copy(parentSettings = ps) }
+                }
+            }
             launch { repo.reports.collect { r -> _uiState.update { it.copy(reports = r) } } }
             launch {
                 repo.quizProgress.collect { qp ->
@@ -358,6 +384,18 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
                             canRedo = voxelWorld.canRedo
                         )
                     }
+                    playtimeSecondsAccum++
+                    if (playtimeSecondsAccum >= 60) {
+                        playtimeSecondsAccum = 0
+                        saveStore.savePlaytimeSecondsAccum(0)
+                        val updatedMinutes = s.parentSettings.minutesPlayedToday + 1
+                        val nextPs = s.parentSettings.copy(minutesPlayedToday = updatedMinutes)
+                        viewModelScope.launch(Dispatchers.IO) { repo.saveParentSettings(nextPs) }
+                        if (ParentSecurity.isPlaytimeLimitReached(nextPs)) {
+                            goHomeLobby()
+                            showToast("Daily playtime limit reached (${nextPs.dailyLimitMinutes} min)!")
+                        }
+                    }
                 }
             }
         }
@@ -439,6 +477,12 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openWorld(worldSummary: WorldSummary, startInBuildMode: Boolean = false) {
+        val ps = _uiState.value.parentSettings
+        if (ParentSecurity.isPlaytimeLimitReached(ps)) {
+            soundManager.playError()
+            showToast("Daily playtime limit reached (${ps.dailyLimitMinutes} min). Ask a parent in Parent Dashboard.")
+            return
+        }
         if (!isOpeningWorld.compareAndSet(false, true)) return
         viewModelScope.launch(Dispatchers.IO) {
             try {
@@ -1070,6 +1114,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
 
     fun onAppPause() {
         soundManager.onAppPause()
+        saveStore.savePlaytimeSecondsAccum(playtimeSecondsAccum)
         saveExactResumeSnapshot()
         // Immediately flush any unsaved voxel edits to Room SQLite so zero work is ever lost!
         if (unsavedEdits) {
@@ -1399,6 +1444,7 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
         soundManager.hapticsEnabled = next.hapticsEnabled
         soundManager.musicVolume = next.musicVolume
         soundManager.musicEnabled = next.musicEnabled
+        saveStore.saveGameSettings(next)
         _uiState.update { it.copy(settings = next) }
     }
 
@@ -1436,23 +1482,15 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
     fun answerQuizQuestion(selectedIndex: Int, speedBonus: Boolean) {
         val state = _uiState.value
         if (state.quizFeedback != null) return
-        val q = state.currentQuizQuestion
-        val isCorrect = selectedIndex == q.correctIndex
+        val result = QuizEvaluator.evaluate(
+            oldStats = state.quizStats,
+            question = state.currentQuizQuestion,
+            selectedIndex = selectedIndex,
+            speedBonus = speedBonus
+        )
 
-        val old = state.quizStats
-        val newStreak = if (isCorrect) old.currentStreak + 1 else 0
-        val newBest = maxOf(old.bestStreak, newStreak)
-        val bonusCoins = if (isCorrect && speedBonus) 10 else 0
-        val coinsEarned = if (isCorrect) q.rewardCoins + bonusCoins else 0
-        val xpEarned = if (isCorrect) q.xpReward + (if (speedBonus) 5 else 0) else 0
-        val newXp = old.brainXp + xpEarned
-        val newLevel = (newXp / QuizStats.XP_PER_LEVEL) + 1
-        val leveledUp = newLevel > old.level
-
-        var bonusNote: String? = null
-        if (isCorrect && newStreak > 0 && newStreak % 3 == 0) {
+        if (result.isThreeStreakBonus) {
             voxelWorld.spawnBonusStarsAround(playerController.x, playerController.y, playerController.z, count = 2)
-            bonusNote = "3-Streak Bonus! +2 Golden Stars spawned, +8 Energy & Juice!"
             val curBag = state.bagItems
             val curDur = state.toolDurability
             val bonusLoot = listOf(
@@ -1461,37 +1499,18 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
                 InventoryItemEntity(ItemId.GEAR_PART.name, (curBag[ItemId.GEAR_PART] ?: 0) + 1, curDur[ItemId.GEAR_PART] ?: 0)
             )
             viewModelScope.launch(Dispatchers.IO) { repo.saveInventoryBatch(bonusLoot) }
-        } else if (leveledUp) {
-            bonusNote = "Brain Level Up! Now Level $newLevel!"
-        } else if (isCorrect && speedBonus) {
-            bonusNote = "Fast Answer Bonus: +10 Coins & +5 XP!"
         }
 
-        if (isCorrect) {
-            if (leveledUp || newStreak % 3 == 0) soundManager.playLapComplete() else soundManager.playStarCollect()
+        if (result.feedback.isCorrect) {
+            if (result.leveledUp || result.isThreeStreakBonus) soundManager.playLapComplete() else soundManager.playStarCollect()
         } else {
             soundManager.playError()
         }
 
-        val updatedStats = QuizStats(
-            totalCorrect = old.totalCorrect + (if (isCorrect) 1 else 0),
-            totalAnswered = old.totalAnswered + 1,
-            currentStreak = newStreak,
-            bestStreak = newBest,
-            brainXp = newXp,
-            level = newLevel
-        )
-
         _uiState.update {
             it.copy(
-                quizStats = updatedStats,
-                quizFeedback = QuizFeedback(
-                    selectedIndex = selectedIndex,
-                    isCorrect = isCorrect,
-                    coinsEarned = coinsEarned,
-                    xpEarned = xpEarned,
-                    bonusNote = bonusNote
-                ),
+                quizStats = result.updatedStats,
+                quizFeedback = result.feedback,
                 totalStarsInWorld = voxelWorld.collectibles.size
             )
         }
@@ -1500,15 +1519,15 @@ class GameViewModel(app: Application) : AndroidViewModel(app) {
             repo.saveQuizProgress(
                 QuizProgressEntity(
                     id = 1,
-                    totalCorrect = updatedStats.totalCorrect,
-                    totalAnswered = updatedStats.totalAnswered,
-                    bestStreak = updatedStats.bestStreak,
-                    brainXp = updatedStats.brainXp,
-                    level = updatedStats.level
+                    totalCorrect = result.updatedStats.totalCorrect,
+                    totalAnswered = result.updatedStats.totalAnswered,
+                    bestStreak = result.updatedStats.bestStreak,
+                    brainXp = result.updatedStats.brainXp,
+                    level = result.updatedStats.level
                 )
             )
-            if (isCorrect) {
-                addCoins(coinsEarned)
+            if (result.feedback.isCorrect) {
+                addCoins(result.feedback.coinsEarned)
                 repo.incrementMission("m_quiz_5", 1)
             }
         }

@@ -21,7 +21,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         WaypointEntity::class
     ],
     version = 4,
-    exportSchema = false
+    exportSchema = true
 )
 abstract class VsmartDatabase : RoomDatabase() {
     abstract fun vsmartDao(): VsmartDao

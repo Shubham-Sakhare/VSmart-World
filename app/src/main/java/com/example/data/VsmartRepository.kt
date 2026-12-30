@@ -20,11 +20,13 @@ import kotlinx.coroutines.flow.map
 class VsmartRepository(private val dao: VsmartDao) {
 
     val worlds: Flow<List<WorldSummary>> = dao.observeWorlds().map { list ->
-        val twoMaps = list
+        val pinned = list
             .filter { it.id == NORMAL_UNIVERSE_ID || it.id == QUIZ_UNIVERSE_ID }
             .sortedBy { if (it.id == NORMAL_UNIVERSE_ID) 0 else 1 }
-            .map { it.toModel() }
-        twoMaps
+        val custom = list
+            .filter { it.id != NORMAL_UNIVERSE_ID && it.id != QUIZ_UNIVERSE_ID }
+            .sortedByDescending { it.lastPlayedAt }
+        (pinned + custom).map { it.toModel() }
     }
 
     val profile: Flow<PlayerProfileEntity?> = dao.observeProfile()
@@ -113,7 +115,7 @@ class VsmartRepository(private val dao: VsmartDao) {
                     safeEmotesOnly = true,
                     allowWorldDiscovery = true,
                     allowUserPublishing = false,
-                    minutesPlayedToday = 4,
+                    minutesPlayedToday = 0,
                     reportsCount = 0
                 )
             )
