@@ -136,6 +136,7 @@
     rocks: [],
     trees: [],
     lilies: [],
+    animals: [],
   };
 
   const keys = {};
@@ -234,6 +235,7 @@
     entities.rocks = [];
     entities.trees = [];
     entities.lilies = [];
+    entities.animals = [];
 
     const isQuiz = universe === "QUIZ";
     const cx = WORLD_SIZE / 2;
@@ -353,6 +355,46 @@
           z: lakeCz + lilyOffsets[i][1],
           hasFlower: i % 2 === 0,
           phase: i * 1.3,
+        });
+      }
+
+      // Stepped Rocky Waterfall Cliff at back edge of lake
+      for (let wz = lakeCz - 1; wz <= lakeCz + 1; wz++) {
+        for (let wy = 5; wy <= 9; wy++) setBlock(lakeCx + 4, wy, wz, 9);
+        for (let wy = 5; wy <= 10; wy++) setBlock(lakeCx + 5, wy, wz, 9);
+      }
+      setBlock(lakeCx + 4, 9, lakeCz, 7);
+      setBlock(lakeCx + 5, 10, lakeCz, 7);
+
+      // Wild Jungle Animals: 3 Roaming Deer, 4 Tropical Parrots, 6 Butterflies
+      const deerSpots = [[cx - 14, cz + 4], [cx + 5, cz + 14], [cx - 5, cz - 14]];
+      for (let i = 0; i < deerSpots.length; i++) {
+        const [dx0, dz0] = deerSpots[i];
+        entities.animals.push({
+          kind: "DEER",
+          x: dx0, y: getGroundY(dx0, dz0), z: dz0,
+          homeX: dx0, homeZ: dz0,
+          yaw: i * 2.1, phase: i * 1.7,
+        });
+      }
+      for (let i = 0; i < 4; i++) {
+        entities.animals.push({
+          kind: "PARROT",
+          x: cx + Math.cos(i * 1.57) * 12,
+          y: 13.5 + (i % 2) * 1.5,
+          z: cz + Math.sin(i * 1.57) * 12,
+          homeX: cx, homeZ: cz,
+          yaw: i * 1.57, phase: i * 1.2,
+        });
+      }
+      for (let i = 0; i < 6; i++) {
+        const bx = cx + Math.cos(i * 1.05) * 9;
+        const bz = cz + Math.sin(i * 1.05) * 9;
+        entities.animals.push({
+          kind: "BUTTERFLY",
+          x: bx, y: getGroundY(bx, bz) + 1.1, z: bz,
+          homeX: bx, homeZ: bz,
+          yaw: i * 1.05, phase: i * 2.3,
         });
       }
     }
@@ -737,16 +779,113 @@
     const dirs = [
       [0, 1, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]
     ];
+
+    // Identify natural ground cells for smooth curved terrain (grass & sandy trail)
+    const cxW = WORLD_SIZE / 2;
+    const czW = WORLD_SIZE / 2;
+    const smoothCell = new Uint8Array(WORLD_SIZE * WORLD_SIZE);
+    const cellH = new Float32Array(WORLD_SIZE * WORLD_SIZE);
+    const cellR = new Float32Array(WORLD_SIZE * WORLD_SIZE);
+    const cellG = new Float32Array(WORLD_SIZE * WORLD_SIZE);
+    const cellB = new Float32Array(WORLD_SIZE * WORLD_SIZE);
+
+    if (state.universe !== "QUIZ") {
+      for (let z = 0; z < WORLD_SIZE; z++) {
+        for (let x = 0; x < WORLD_SIZE; x++) {
+          const isDock = x >= cxW + 4 && x <= cxW + 7 && (z === czW - 1 || z === czW);
+          const isHouse = Math.abs(x - (cxW - 9)) <= 3 && z >= czW - 11 && z <= czW - 4;
+          if (isDock || isHouse) continue;
+          let topY = -1;
+          for (let y = 11; y >= 3; y--) {
+            const b = getBlock(x, y, z);
+            if (b !== 0) { topY = y; break; }
+          }
+          if (topY >= 4 && topY <= 10) {
+            const b = getBlock(x, topY, z);
+            if (b === 1 || b === 2) {
+              const i = z * WORLD_SIZE + x;
+              smoothCell[i] = 1;
+              cellH[i] = topY + 1.0;
+              const col = BLOCKS[b - 1].color;
+              cellR[i] = col[0]; cellG[i] = col[1]; cellB[i] = col[2];
+            }
+          }
+        }
+      }
+
+      const W1 = WORLD_SIZE + 1;
+      const vH = new Float32Array(W1 * W1);
+      const vR = new Float32Array(W1 * W1);
+      const vG = new Float32Array(W1 * W1);
+      const vB = new Float32Array(W1 * W1);
+
+      for (let z = 0; z < W1; z++) {
+        for (let x = 0; x < W1; x++) {
+          let sumH = 0, sr = 0, sg = 0, sb = 0, cnt = 0;
+          for (let oz = -1; oz <= 0; oz++) {
+            for (let ox = -1; ox <= 0; ox++) {
+              const sx = Math.max(0, Math.min(WORLD_SIZE - 1, x + ox));
+              const sz = Math.max(0, Math.min(WORLD_SIZE - 1, z + oz));
+              const si = sz * WORLD_SIZE + sx;
+              if (smoothCell[si]) {
+                sumH += cellH[si];
+                sr += cellR[si]; sg += cellG[si]; sb += cellB[si];
+                cnt++;
+              }
+            }
+          }
+          const vi = z * W1 + x;
+          if (cnt > 0) {
+            vH[vi] = sumH / cnt;
+            vR[vi] = sr / cnt; vG[vi] = sg / cnt; vB[vi] = sb / cnt;
+          } else {
+            vH[vi] = 6.0;
+            vR[vi] = 0.55; vG[vi] = 0.78; vB[vi] = 0.24;
+          }
+        }
+      }
+
+      const getVNorm = (vx, vz) => {
+        const hL = vH[vz * W1 + Math.max(0, vx - 1)];
+        const hR = vH[vz * W1 + Math.min(WORLD_SIZE, vx + 1)];
+        const hD = vH[Math.max(0, vz - 1) * W1 + vx];
+        const hU = vH[Math.min(WORLD_SIZE, vz + 1) * W1 + vx];
+        const nx = hL - hR, ny = 2.0, nz = hD - hU;
+        const len = Math.hypot(nx, ny, nz) || 1;
+        return [nx / len, ny / len, nz / len];
+      };
+
+      const pushVert = (vx, vz) => {
+        const vi = vz * W1 + vx;
+        const n = getVNorm(vx, vz);
+        opaque.push(vx, vH[vi], vz, vR[vi], vG[vi], vB[vi], n[0], n[1], n[2]);
+      };
+
+      for (let z = 0; z < WORLD_SIZE; z++) {
+        for (let x = 0; x < WORLD_SIZE; x++) {
+          if (!smoothCell[z * WORLD_SIZE + x]) continue;
+          pushVert(x, z);     pushVert(x, z + 1); pushVert(x + 1, z + 1);
+          pushVert(x, z);     pushVert(x + 1, z + 1); pushVert(x + 1, z);
+        }
+      }
+    }
+
     for (let y = 0; y < WORLD_HEIGHT; y++) {
       for (let z = 0; z < WORLD_SIZE; z++) {
         for (let x = 0; x < WORLD_SIZE; x++) {
           const id = getBlock(x, y, z);
           if (id === 0) continue;
+          const isSmoothTop = smoothCell[z * WORLD_SIZE + x] && (id === 1 || id === 2) && getBlock(x, y + 1, z) === 0;
           const col = BLOCKS[id - 1]?.color || [0.8, 0.8, 0.8];
           const isWater = id === 7;
           for (let f = 0; f < 6; f++) {
+            if (isSmoothTop && f === 0) continue;
             const [dx, dy, dz] = dirs[f];
-            const nid = getBlock(x + dx, y + dy, z + dz);
+            const nx = x + dx, ny = y + dy, nz = z + dz;
+            if (isSmoothTop && f >= 2 && nx >= 0 && nx < WORLD_SIZE && nz >= 0 && nz < WORLD_SIZE && smoothCell[nz * WORLD_SIZE + nx]) {
+              continue;
+            }
+            const nid = getBlock(nx, ny, nz);
             if (isWater ? (nid === 0) : (nid === 0 || nid === 7)) {
               pushFace(isWater ? water : opaque, x, y, z, f, col);
             }
@@ -1133,6 +1272,32 @@
     const petTargetY = Math.max(player.y + 0.3, getGroundY(player.petX, player.petZ) + 0.15);
     player.petY += (petTargetY - player.petY) * Math.min(1, dt * 6);
 
+    // Wild Jungle Animals update
+    for (const an of entities.animals) {
+      an.phase += dt;
+      if (an.kind === "DEER") {
+        const ang = an.phase * 0.45;
+        const nx = an.homeX + Math.cos(ang) * 3.2;
+        const nz = an.homeZ + Math.sin(ang) * 3.2;
+        an.yaw = Math.atan2(nx - an.x, nz - an.z) + Math.PI;
+        an.x = nx; an.z = nz;
+        an.y = getGroundY(an.x, an.z);
+      } else if (an.kind === "PARROT") {
+        const ang = an.phase * 0.65;
+        const nx = an.homeX + Math.cos(ang) * 11.5;
+        const nz = an.homeZ + Math.sin(ang) * 11.5;
+        an.yaw = Math.atan2(nx - an.x, nz - an.z) + Math.PI;
+        an.x = nx; an.z = nz;
+        an.y = 13.5 + Math.sin(an.phase * 2.2) * 0.7;
+      } else if (an.kind === "BUTTERFLY") {
+        const ang = an.phase * 1.4;
+        an.x = an.homeX + Math.cos(ang) * 1.4;
+        an.z = an.homeZ + Math.sin(ang * 1.3) * 1.4;
+        an.yaw = ang;
+        an.y = getGroundY(an.x, an.z) + 1.0 + Math.sin(an.phase * 4.5) * 0.3;
+      }
+    }
+
     // Particles
     for (let i = entities.particles.length - 1; i >= 0; i--) {
       const p = entities.particles[i];
@@ -1432,7 +1597,7 @@
       }
     }
 
-    // High-Detail Hero Avatar (Spiky Blue Hair, High-Collar Orange Jacket, Purple Tunic, Heavy Metallic Gauntlets, Olive Pants, Armored Boots)
+    // High-Detail Hero Avatar (Explorer Backpack, Neck, Ears, Nose, Spiky Blue Hair, High-Collar Orange Jacket, Gauntlets, Armored Boots)
     if (state.screen === "PLAY" && !state.firstPerson) {
       const limbSwing = player.isMoving ? Math.sin(player.walkPhase) * 0.62 : Math.sin(now * 0.002) * 0.04;
       const idleBob = player.isMoving ? Math.abs(Math.sin(player.walkPhase)) * 0.06 : Math.sin(now * 0.003) * 0.02;
@@ -1451,21 +1616,26 @@
       const hairLight = [0.35, 0.55, 0.80];
 
       // Olive Cargo Pants + Armored Shin-Guard Explorer Boots
-      drawPart(vp, px, py, pz, yw, -0.14, 0.40, 0, 0.22, 0.36, 0.24, olivePants, limbSwing);
-      drawPart(vp, px, py, pz, yw,  0.14, 0.40, 0, 0.22, 0.36, 0.24, olivePants, -limbSwing);
-      drawPart(vp, px, py, pz, yw, -0.14, 0.18, 0, 0.24, 0.22, 0.26, steel, limbSwing);
-      drawPart(vp, px, py, pz, yw,  0.14, 0.18, 0, 0.24, 0.22, 0.26, steel, -limbSwing);
-      drawPart(vp, px, py, pz, yw, -0.14, 0.07, -0.03, 0.25, 0.13, 0.30, bootLeather, limbSwing);
-      drawPart(vp, px, py, pz, yw,  0.14, 0.07, -0.03, 0.25, 0.13, 0.30, bootLeather, -limbSwing);
-      drawPart(vp, px, py, pz, yw, -0.14, 0.12, -0.05, 0.26, 0.05, 0.26, state.owned.boots_speed ? [0.15, 0.90, 1.0] : orangeJacket, limbSwing);
-      drawPart(vp, px, py, pz, yw,  0.14, 0.12, -0.05, 0.26, 0.05, 0.26, state.owned.boots_speed ? [0.15, 0.90, 1.0] : orangeJacket, -limbSwing);
+      drawPart(vp, px, py, pz, yw, -0.14, 0.40, 0, 0.21, 0.36, 0.23, olivePants, limbSwing);
+      drawPart(vp, px, py, pz, yw,  0.14, 0.40, 0, 0.21, 0.36, 0.23, olivePants, -limbSwing);
+      drawPart(vp, px, py, pz, yw, -0.14, 0.18, 0, 0.23, 0.22, 0.25, steel, limbSwing);
+      drawPart(vp, px, py, pz, yw,  0.14, 0.18, 0, 0.23, 0.22, 0.25, steel, -limbSwing);
+      drawPart(vp, px, py, pz, yw, -0.14, 0.07, -0.03, 0.24, 0.13, 0.30, bootLeather, limbSwing);
+      drawPart(vp, px, py, pz, yw,  0.14, 0.07, -0.03, 0.24, 0.13, 0.30, bootLeather, -limbSwing);
+      drawPart(vp, px, py, pz, yw, -0.14, 0.12, -0.05, 0.25, 0.05, 0.26, state.owned.boots_speed ? [0.15, 0.90, 1.0] : orangeJacket, limbSwing);
+      drawPart(vp, px, py, pz, yw,  0.14, 0.12, -0.05, 0.25, 0.05, 0.26, state.owned.boots_speed ? [0.15, 0.90, 1.0] : orangeJacket, -limbSwing);
 
-      // Purple Inner Tunic (lower hem + chest) & High-Collar Orange Cropped Jacket
-      drawPart(vp, px, py, pz, yw, 0, 0.72, 0, 0.46, 0.48, 0.28, purpleTunic, runLean);
-      drawPart(vp, px, py, pz, yw, 0, 0.94, 0.04, 0.54, 0.40, 0.26, orangeJacket, runLean); // Back & shoulders
-      drawPart(vp, px, py, pz, yw, -0.19, 0.94, -0.07, 0.18, 0.40, 0.20, orangeJacket, runLean); // Left lapel
-      drawPart(vp, px, py, pz, yw,  0.19, 0.94, -0.07, 0.18, 0.40, 0.20, orangeJacket, runLean); // Right lapel
-      // Tall High Collar around neck
+      // Belt + Purple Inner Tunic + High-Collar Orange Cropped Jacket + Explorer Backpack
+      drawPart(vp, px, py, pz, yw, 0, 0.57, 0, 0.47, 0.08, 0.30, bootLeather, runLean);
+      drawPart(vp, px, py, pz, yw, 0, 0.72, 0, 0.44, 0.46, 0.26, purpleTunic, runLean);
+      drawPart(vp, px, py, pz, yw, 0, 0.94, 0.04, 0.54, 0.40, 0.26, orangeJacket, runLean);
+      drawPart(vp, px, py, pz, yw, -0.19, 0.94, -0.07, 0.18, 0.40, 0.20, orangeJacket, runLean);
+      drawPart(vp, px, py, pz, yw,  0.19, 0.94, -0.07, 0.18, 0.40, 0.20, orangeJacket, runLean);
+      // Explorer Backpack
+      drawPart(vp, px, py, pz, yw, 0, 0.92, 0.22, 0.34, 0.38, 0.16, [0.42, 0.30, 0.20], runLean);
+      drawPart(vp, px, py, pz, yw, 0, 1.13, 0.22, 0.36, 0.10, 0.18, [0.22, 0.54, 0.32], runLean);
+      // Neck & Tall High Collar
+      drawPart(vp, px, py, pz, yw, 0, 1.17, 0, 0.18, 0.12, 0.18, skin, runLean);
       drawPart(vp, px, py, pz, yw, 0, 1.15, 0.08, 0.44, 0.14, 0.16, orangeJacket, runLean);
       drawPart(vp, px, py, pz, yw, -0.19, 1.15, -0.02, 0.10, 0.14, 0.24, orangeJacket, runLean);
       drawPart(vp, px, py, pz, yw,  0.19, 1.15, -0.02, 0.10, 0.14, 0.24, orangeJacket, runLean);
@@ -1496,15 +1666,18 @@
         }
       }
 
-      // Expressive Head, Eyebrows, Eyes & Layered Spiky Blue Hair
-      drawPart(vp, px, py, pz, yw, 0, 1.38, 0, 0.44, 0.44, 0.42, skin);
-      drawPart(vp, px, py, pz, yw, -0.10, 1.39, -0.21, 0.09, 0.09, 0.04, [1.0, 1.0, 1.0]);
-      drawPart(vp, px, py, pz, yw,  0.10, 1.39, -0.21, 0.09, 0.09, 0.04, [1.0, 1.0, 1.0]);
-      drawPart(vp, px, py, pz, yw, -0.10, 1.39, -0.22, 0.05, 0.06, 0.04, [0.10, 0.12, 0.18]);
-      drawPart(vp, px, py, pz, yw,  0.10, 1.39, -0.22, 0.05, 0.06, 0.04, [0.10, 0.12, 0.18]);
-      drawPart(vp, px, py, pz, yw, -0.10, 1.46, -0.22, 0.11, 0.03, 0.03, [0.14, 0.16, 0.22]); // Left brow
-      drawPart(vp, px, py, pz, yw,  0.10, 1.46, -0.22, 0.11, 0.03, 0.03, [0.14, 0.16, 0.22]); // Right brow
-      drawPart(vp, px, py, pz, yw,  0, 1.26, -0.21, 0.12, 0.03, 0.03, [0.76, 0.38, 0.34]);     // Mouth
+      // Expressive Head, Ears, Nose, Eyebrows, Eyes & Layered Spiky Blue Hair
+      drawPart(vp, px, py, pz, yw, 0, 1.38, 0, 0.42, 0.42, 0.40, skin);
+      drawPart(vp, px, py, pz, yw, -0.23, 1.38, 0, 0.06, 0.12, 0.08, skin);
+      drawPart(vp, px, py, pz, yw,  0.23, 1.38, 0, 0.06, 0.12, 0.08, skin);
+      drawPart(vp, px, py, pz, yw,  0, 1.33, -0.22, 0.07, 0.06, 0.06, [0.88, 0.66, 0.52]);
+      drawPart(vp, px, py, pz, yw, -0.10, 1.39, -0.20, 0.09, 0.09, 0.04, [1.0, 1.0, 1.0]);
+      drawPart(vp, px, py, pz, yw,  0.10, 1.39, -0.20, 0.09, 0.09, 0.04, [1.0, 1.0, 1.0]);
+      drawPart(vp, px, py, pz, yw, -0.10, 1.39, -0.21, 0.05, 0.06, 0.04, [0.10, 0.12, 0.18]);
+      drawPart(vp, px, py, pz, yw,  0.10, 1.39, -0.21, 0.05, 0.06, 0.04, [0.10, 0.12, 0.18]);
+      drawPart(vp, px, py, pz, yw, -0.10, 1.46, -0.21, 0.11, 0.03, 0.03, [0.14, 0.16, 0.22]);
+      drawPart(vp, px, py, pz, yw,  0.10, 1.46, -0.21, 0.11, 0.03, 0.03, [0.14, 0.16, 0.22]);
+      drawPart(vp, px, py, pz, yw,  0, 1.26, -0.20, 0.11, 0.03, 0.03, [0.76, 0.38, 0.34]);
 
       // Spiky Blue Hair Crown & Bangs
       drawPart(vp, px, py, pz, yw, 0, 1.56, 0.04, 0.48, 0.20, 0.46, hairBlue);
@@ -1517,20 +1690,32 @@
       drawPart(vp, px, py, pz, yw, -0.08, 1.53, -0.20, 0.14, 0.10, 0.12, hairLight, 0.35);
     }
 
-    // Multi-Part 3D Pet Companion (Body, Head, Floppy Ears, Wagging Tail, Eyes)
+    // Realistic 4-Legged Animated Companion Dog/Fox (4 Legs, Collar, Snout, Nose, Ears, Wagging Tail)
     {
-      const petCol = state.owned.pet_dragon ? [1.0, 0.78, 0.20] : [0.95, 0.70, 0.38];
+      const petCol = state.owned.pet_dragon ? [1.0, 0.78, 0.20] : [0.88, 0.62, 0.32];
       const petAccent = state.owned.pet_dragon ? [1.0, 0.42, 0.18] : [0.42, 0.26, 0.16];
-      const pBob = Math.sin(now * 0.007) * 0.06;
-      const tailWag = Math.sin(now * 0.015) * 0.35;
+      const pBob = player.isMoving ? Math.abs(Math.sin(player.walkPhase * 1.3)) * 0.05 : Math.sin(now * 0.007) * 0.03;
+      const pLeg = player.isMoving ? Math.sin(player.walkPhase * 1.3) * 0.45 : 0;
+      const tailWag = Math.sin(now * 0.015) * 0.38;
       const ptx = player.petX, pty = player.petY + pBob, ptz = player.petZ, pyaw = player.yaw;
-      drawPart(vp, ptx, pty, ptz, pyaw, 0, 0.16, 0, 0.34, 0.26, 0.46, petCol);
-      drawPart(vp, ptx, pty, ptz, pyaw, 0, 0.36, -0.22, 0.30, 0.26, 0.28, petCol);
-      drawPart(vp, ptx, pty, ptz, pyaw, -0.15, 0.38, -0.18, 0.08, 0.18, 0.10, petAccent);
-      drawPart(vp, ptx, pty, ptz, pyaw,  0.15, 0.38, -0.18, 0.08, 0.18, 0.10, petAccent);
-      drawPart(vp, ptx, pty, ptz, pyaw, -0.07, 0.38, -0.36, 0.06, 0.06, 0.04, [0.1, 0.1, 0.15]);
-      drawPart(vp, ptx, pty, ptz, pyaw,  0.07, 0.38, -0.36, 0.06, 0.06, 0.04, [0.1, 0.1, 0.15]);
-      drawPart(vp, ptx, pty, ptz, pyaw, 0, 0.24, 0.28, 0.08, 0.18, 0.08, petAccent, 0.5 + tailWag);
+      // 4 animated legs
+      drawPart(vp, ptx, pty, ptz, pyaw, -0.11, 0.10, -0.16, 0.09, 0.22, 0.09, petCol, pLeg);
+      drawPart(vp, ptx, pty, ptz, pyaw,  0.11, 0.10, -0.16, 0.09, 0.22, 0.09, petCol, -pLeg);
+      drawPart(vp, ptx, pty, ptz, pyaw, -0.11, 0.10,  0.16, 0.09, 0.22, 0.09, petCol, -pLeg);
+      drawPart(vp, ptx, pty, ptz, pyaw,  0.11, 0.10,  0.16, 0.09, 0.22, 0.09, petCol, pLeg);
+      // Body, chest & collar
+      drawPart(vp, ptx, pty, ptz, pyaw, 0, 0.24, 0, 0.32, 0.24, 0.48, petCol);
+      drawPart(vp, ptx, pty, ptz, pyaw, 0, 0.33, -0.20, 0.26, 0.07, 0.12, [0.92, 0.22, 0.28]);
+      // Head, snout, nose, floppy ears & eyes
+      drawPart(vp, ptx, pty, ptz, pyaw, 0, 0.44, -0.25, 0.28, 0.24, 0.26, petCol);
+      drawPart(vp, ptx, pty, ptz, pyaw, 0, 0.39, -0.42, 0.15, 0.11, 0.14, [0.96, 0.84, 0.68]);
+      drawPart(vp, ptx, pty, ptz, pyaw, 0, 0.42, -0.50, 0.06, 0.05, 0.04, [0.10, 0.10, 0.14]);
+      drawPart(vp, ptx, pty, ptz, pyaw, -0.14, 0.46, -0.22, 0.07, 0.16, 0.10, petAccent);
+      drawPart(vp, ptx, pty, ptz, pyaw,  0.14, 0.46, -0.22, 0.07, 0.16, 0.10, petAccent);
+      drawPart(vp, ptx, pty, ptz, pyaw, -0.07, 0.47, -0.39, 0.05, 0.05, 0.04, [0.10, 0.10, 0.14]);
+      drawPart(vp, ptx, pty, ptz, pyaw,  0.07, 0.47, -0.39, 0.05, 0.05, 0.04, [0.10, 0.10, 0.14]);
+      // Wagging tail
+      drawPart(vp, ptx, pty, ptz, pyaw, 0, 0.30, 0.30, 0.07, 0.22, 0.07, petAccent, 0.55 + tailWag);
     }
 
     // Ground Contact Shadows & Glowing Mystery Box Sky Beacons
@@ -1664,12 +1849,54 @@
         drawBox(vp, li.x, li.y + lbob + 0.12, li.z, 0.24, 0.18, 0.24, [1.0, 0.56, 0.72]);
       }
     }
-    // Pulsing Warm Lantern Glow Halos (Explorer House & Lakeside Dock)
+    // Pulsing Warm Lantern Glow Halos & Animated Waterfall (Explorer House & Lakeside Dock)
     if (state.universe !== "QUIZ") {
       const gPulse = 0.36 + 0.08 * Math.sin(now * 0.007);
       const cx = WORLD_SIZE / 2, cz = WORLD_SIZE / 2;
       drawBox(vp, cx + 7.5, 7.6, cz - 0.5, gPulse, gPulse, gPulse, [1.0, 0.86, 0.32]);
       drawBox(vp, cx - 6.5, 10.6, cz - 4.5, gPulse, gPulse, gPulse, [1.0, 0.86, 0.32]);
+
+      // Animated Cascading Waterfall into the Lake
+      const wfX = cx + 12.6, wfZ = cz - 0.5;
+      for (let w = 0; w < 5; w++) {
+        const drop = ((now * 0.0035 + w * 0.2) % 1.0);
+        const wy = 9.8 - drop * 3.8;
+        const wCol = w % 2 === 0 ? [0.76, 0.96, 1.0] : [0.22, 0.78, 0.98];
+        drawBox(vp, wfX - drop * 0.4, wy, wfZ + (w % 2 - 0.5) * 0.35, 0.24, 0.95, 0.75, wCol);
+      }
+      const foam = 0.75 + 0.25 * Math.sin(now * 0.01);
+      drawBox(vp, wfX - 0.45, 6.02, wfZ, foam, 0.14, foam * 1.4, [0.92, 0.98, 1.0]);
+    }
+    // Wild Jungle Animals (Deer, Tropical Parrots & Butterflies)
+    for (const an of entities.animals) {
+      if (an.kind === "DEER") {
+        const leg = Math.sin(an.phase * 4.5) * 0.40;
+        const x = an.x, y = an.y, z = an.z, yw = an.yaw;
+        const dCol = [0.78, 0.52, 0.28], dBelly = [0.94, 0.86, 0.72];
+        drawBox(vp, x, y + 0.02, z, 0.75, 0.03, 0.75, [0.14, 0.22, 0.12]);
+        drawPart(vp, x, y, z, yw, -0.14, 0.28, -0.26, 0.08, 0.56, 0.08, dCol, leg);
+        drawPart(vp, x, y, z, yw,  0.14, 0.28, -0.26, 0.08, 0.56, 0.08, dCol, -leg);
+        drawPart(vp, x, y, z, yw, -0.14, 0.28,  0.26, 0.08, 0.56, 0.08, dCol, -leg);
+        drawPart(vp, x, y, z, yw,  0.14, 0.28,  0.26, 0.08, 0.56, 0.08, dCol, leg);
+        drawPart(vp, x, y, z, yw, 0, 0.62, 0, 0.36, 0.32, 0.74, dCol);
+        drawPart(vp, x, y, z, yw, 0, 0.52, 0, 0.32, 0.12, 0.68, dBelly);
+        drawPart(vp, x, y, z, yw, 0, 0.92, -0.34, 0.16, 0.40, 0.16, dCol, 0.25);
+        drawPart(vp, x, y, z, yw, 0, 1.12, -0.44, 0.22, 0.20, 0.32, dCol);
+        drawPart(vp, x, y, z, yw, -0.12, 1.24, -0.38, 0.07, 0.14, 0.06, dCol, -0.3);
+        drawPart(vp, x, y, z, yw,  0.12, 1.24, -0.38, 0.07, 0.14, 0.06, dCol, -0.3);
+        drawPart(vp, x, y, z, yw, 0, 0.72, 0.40, 0.10, 0.14, 0.10, dBelly, 0.4);
+      } else if (an.kind === "PARROT") {
+        const flap = Math.sin(now * 0.016 + an.phase) * 0.65;
+        drawPart(vp, an.x, an.y, an.z, an.yaw, 0, 0, 0, 0.18, 0.16, 0.42, [0.95, 0.22, 0.20]);
+        drawPart(vp, an.x, an.y, an.z, an.yaw, 0, 0.04, -0.26, 0.10, 0.08, 0.12, [1.0, 0.84, 0.15]);
+        drawPart(vp, an.x, an.y, an.z, an.yaw, -0.28, flap * 0.1, 0, 0.42, 0.05, 0.22, [0.18, 0.56, 0.96], flap);
+        drawPart(vp, an.x, an.y, an.z, an.yaw,  0.28, flap * 0.1, 0, 0.42, 0.05, 0.22, [0.18, 0.56, 0.96], -flap);
+      } else if (an.kind === "BUTTERFLY") {
+        const flap = Math.sin(now * 0.022 + an.phase) * 0.75;
+        const bCol = an.phase % 2 > 1 ? [1.0, 0.56, 0.16] : [0.35, 0.90, 1.0];
+        drawPart(vp, an.x, an.y, an.z, an.yaw, -0.10, 0, 0, 0.16, 0.03, 0.18, bCol, flap);
+        drawPart(vp, an.x, an.y, an.z, an.yaw,  0.10, 0, 0, 0.16, 0.03, 0.18, bCol, -flap);
+      }
     }
     endBoxBatch();
 
