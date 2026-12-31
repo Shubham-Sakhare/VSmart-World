@@ -302,7 +302,8 @@
   }
 
   // --- WebGL Mesh & Shaders ---
-  let program, uMvp, uSunDir, uSkyColor, aPos, aCol, aNorm;
+  let program, uMvp, uSunDir, uSkyColor, uCamPos, aPos, aCol, aNorm;
+  let skyProgram, uSkyTop, uSkyHorizon, aSkyPos, skyQuadVbo;
   let worldVbo = null;
   let worldVertCount = 0;
   let worldDirty = true;
@@ -319,6 +320,37 @@
 
   function initGL() {
     if (!gl) return false;
+    // Sky gradient shader
+    const skyVs = `
+      attribute vec2 aSkyPos;
+      varying float vY;
+      void main() {
+        vY = aSkyPos.y * 0.5 + 0.5;
+        gl_Position = vec4(aSkyPos, 0.999, 1.0);
+      }
+    `;
+    const skyFs = `
+      precision mediump float;
+      uniform vec3 uSkyTop;
+      uniform vec3 uSkyHorizon;
+      varying float vY;
+      void main() {
+        float t = smoothstep(0.05, 0.92, vY);
+        gl_FragColor = vec4(mix(uSkyHorizon, uSkyTop, t), 1.0);
+      }
+    `;
+    skyProgram = gl.createProgram();
+    gl.attachShader(skyProgram, compileShader(gl.VERTEX_SHADER, skyVs));
+    gl.attachShader(skyProgram, compileShader(gl.FRAGMENT_SHADER, skyFs));
+    gl.linkProgram(skyProgram);
+    uSkyTop = gl.getUniformLocation(skyProgram, "uSkyTop");
+    uSkyHorizon = gl.getUniformLocation(skyProgram, "uSkyHorizon");
+    aSkyPos = gl.getAttribLocation(skyProgram, "aSkyPos");
+    skyQuadVbo = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, skyQuadVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, -1,1, 1,-1, 1,1]), gl.STATIC_DRAW);
+
+    // Main 3D world & character shader with hemisphere fill, specular, rim light, bevel & grain
     const vs = `
       attribute vec3 aPos;
       attribute vec3 aCol;
@@ -340,20 +372,27 @@
       precision mediump float;
       uniform vec3 uSunDir;
       uniform vec3 uSkyColor;
+      uniform vec3 uCamPos;
       varying vec3 vCol;
       varying vec3 vNorm;
       varying vec3 vWorldPos;
       varying float vDepth;
       void main() {
-        float diff = max(dot(normalize(vNorm), normalize(uSunDir)), 0.0);
-        float hemi = 0.42 + 0.58 * diff;
+        vec3 N = normalize(vNorm);
+        vec3 L = normalize(uSunDir);
+        vec3 V = normalize(uCamPos - vWorldPos);
+        vec3 H = normalize(L + V);
+        float diff = max(dot(N, L), 0.0);
+        float hemi = 0.44 + 0.56 * diff;
+        float spec = pow(max(dot(N, H), 0.0), 28.0) * 0.22;
+        float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0) * 0.20;
         vec3 f = fract(vWorldPos);
         vec3 edgeDist = min(f, 1.0 - f);
         float minEdge = min(edgeDist.x, min(edgeDist.y, edgeDist.z));
-        float bevel = mix(0.86, 1.03, smoothstep(0.0, 0.08, minEdge));
+        float bevel = mix(0.86, 1.04, smoothstep(0.0, 0.08, minEdge));
         float grain = 0.96 + 0.08 * fract(sin(dot(floor(vWorldPos * 4.0), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
-        vec3 lit = vCol * hemi * bevel * grain;
-        float fog = clamp((vDepth - 24.0) / 48.0, 0.0, 1.0);
+        vec3 lit = vCol * hemi * bevel * grain + vec3(spec) + uSkyColor * rim;
+        float fog = clamp((vDepth - 24.0) / 50.0, 0.0, 1.0);
         gl_FragColor = vec4(mix(lit, uSkyColor, fog), 1.0);
       }
     `;
@@ -366,6 +405,7 @@
     uMvp = gl.getUniformLocation(program, "uMvp");
     uSunDir = gl.getUniformLocation(program, "uSunDir");
     uSkyColor = gl.getUniformLocation(program, "uSkyColor");
+    uCamPos = gl.getUniformLocation(program, "uCamPos");
     aPos = gl.getAttribLocation(program, "aPos");
     aCol = gl.getAttribLocation(program, "aCol");
     aNorm = gl.getAttribLocation(program, "aNorm");
@@ -883,13 +923,25 @@
     if (worldDirty) rebuildWorldMesh();
 
     const skyPalettes = {
-      DAY: { sky: [0.45, 0.76, 0.98], sun: [0.5, 0.85, 0.35] },
-      SUNSET: { sky: [0.92, 0.52, 0.38], sun: [0.8, 0.35, 0.25] },
-      NIGHT: { sky: [0.06, 0.10, 0.22], sun: [0.2, 0.45, 0.65] },
+      DAY:    { top: [0.16, 0.50, 0.92], sky: [0.58, 0.84, 1.00], sun: [0.5, 0.85, 0.35] },
+      SUNSET: { top: [0.24, 0.16, 0.44], sky: [0.94, 0.52, 0.36], sun: [0.8, 0.35, 0.25] },
+      NIGHT:  { top: [0.02, 0.04, 0.12], sky: [0.08, 0.14, 0.28], sun: [0.2, 0.45, 0.65] },
     };
     const pal = skyPalettes[state.timeOfDay] || skyPalettes.DAY;
     gl.clearColor(pal.sky[0], pal.sky[1], pal.sky[2], 1.0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+    // Draw full-screen multi-stop Sky Gradient
+    gl.disable(gl.DEPTH_TEST);
+    gl.useProgram(skyProgram);
+    gl.uniform3f(uSkyTop, pal.top[0], pal.top[1], pal.top[2]);
+    gl.uniform3f(uSkyHorizon, pal.sky[0], pal.sky[1], pal.sky[2]);
+    gl.bindBuffer(gl.ARRAY_BUFFER, skyQuadVbo);
+    gl.enableVertexAttribArray(aSkyPos);
+    gl.vertexAttribPointer(aSkyPos, 2, gl.FLOAT, false, 0, 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+    gl.disableVertexAttribArray(aSkyPos);
+    gl.enable(gl.DEPTH_TEST);
 
     const proj = matPerspective(Math.PI / 3, canvas.width / Math.max(1, canvas.height), 0.1, 120);
     let eye, center;
@@ -898,7 +950,8 @@
       const fy = -Math.sin(player.pitch);
       const fz = -Math.cos(player.yaw) * Math.cos(player.pitch);
       if (state.firstPerson) {
-        eye = [player.x, player.y + 1.45, player.z];
+        const fpBob = player.isMoving ? Math.sin(player.walkPhase) * 0.04 : 0;
+        eye = [player.x, player.y + 1.45 + fpBob, player.z];
         center = [eye[0] + fx, eye[1] + fy, eye[2] + fz];
       } else {
         center = [player.x, player.y + 1.2, player.z];
@@ -914,8 +967,12 @@
     const vp = matMul(proj, view);
 
     gl.useProgram(program);
+    gl.enableVertexAttribArray(aPos);
+    gl.enableVertexAttribArray(aCol);
+    gl.enableVertexAttribArray(aNorm);
     gl.uniform3f(uSunDir, pal.sun[0], pal.sun[1], pal.sun[2]);
     gl.uniform3f(uSkyColor, pal.sky[0], pal.sky[1], pal.sky[2]);
+    gl.uniform3f(uCamPos, eye[0], eye[1], eye[2]);
     gl.uniformMatrix4fv(uMvp, false, vp);
 
     // Sky Sun/Moon Orb & Drifting Voxel Clouds
@@ -944,51 +1001,82 @@
       }
     }
 
-    // Unique Multi-Part 3D Player Avatar (faces yaw, articulated limbs, visor cap, jetpack, blaster!)
+    // High-Detail Hero Avatar (Spiky Blue Hair, High-Collar Orange Jacket, Purple Tunic, Heavy Metallic Gauntlets, Olive Pants, Armored Boots)
     if (state.screen === "PLAY" && !state.firstPerson) {
       const limbSwing = player.isMoving ? Math.sin(player.walkPhase) * 0.55 : Math.sin(now * 0.002) * 0.04;
       const idleBob = player.isMoving ? Math.abs(Math.sin(player.walkPhase)) * 0.05 : Math.sin(now * 0.003) * 0.02;
       const px = player.x, py = player.y + idleBob, pz = player.z, yw = player.yaw;
-      const bootCol = state.owned.boots_speed ? [0.15, 0.90, 1.0] : [0.95, 0.38, 0.30];
-      // Legs & Shoes
-      drawPart(vp, px, py, pz, yw, -0.13, 0.34, 0, 0.20, 0.44, 0.22, [0.18, 0.27, 0.42], limbSwing);
-      drawPart(vp, px, py, pz, yw,  0.13, 0.34, 0, 0.20, 0.44, 0.22, [0.18, 0.27, 0.42], -limbSwing);
-      drawPart(vp, px, py, pz, yw, -0.13, 0.09, -0.03, 0.22, 0.16, 0.28, bootCol, limbSwing);
-      drawPart(vp, px, py, pz, yw,  0.13, 0.09, -0.03, 0.22, 0.16, 0.28, bootCol, -limbSwing);
-      // Torso Jacket, Collar & Gold Belt
-      drawPart(vp, px, py, pz, yw, 0, 0.84, 0, 0.52, 0.56, 0.30, [0.12, 0.55, 0.96]);
-      drawPart(vp, px, py, pz, yw, 0, 0.86, -0.15, 0.22, 0.44, 0.04, [0.96, 0.97, 1.0]);
-      drawPart(vp, px, py, pz, yw, 0, 0.59, 0, 0.54, 0.09, 0.32, [0.22, 0.24, 0.30]);
-      drawPart(vp, px, py, pz, yw, 0, 0.59, -0.16, 0.14, 0.09, 0.04, [1.0, 0.82, 0.20]);
-      // Explorer Jetpack + Thrusters
-      drawPart(vp, px, py, pz, yw, 0, 0.86, 0.20, 0.36, 0.42, 0.16, [0.26, 0.32, 0.44]);
-      const thrustCol = state.flyMode ? [0.25, 0.95, 1.0] : [0.95, 0.55, 0.15];
-      drawPart(vp, px, py, pz, yw, -0.10, 0.64, 0.22, 0.10, 0.10, 0.10, thrustCol);
-      drawPart(vp, px, py, pz, yw,  0.10, 0.64, 0.22, 0.10, 0.10, 0.10, thrustCol);
-      // Articulated Arms & Hands
-      drawPart(vp, px, py, pz, yw, -0.35, 0.85, 0, 0.16, 0.46, 0.18, [0.10, 0.48, 0.88], -limbSwing);
-      drawPart(vp, px, py, pz, yw, -0.35, 0.58, 0, 0.14, 0.12, 0.14, [0.95, 0.76, 0.61], -limbSwing);
+
+      const olivePants = [0.25, 0.42, 0.27];
+      const bootLeather = [0.36, 0.25, 0.19];
+      const steel = [0.50, 0.48, 0.52];
+      const darkSteel = [0.34, 0.33, 0.36];
+      const orangeJacket = [0.92, 0.49, 0.14];
+      const purpleTunic = [0.44, 0.27, 0.56];
+      const skin = [0.95, 0.76, 0.61];
+      const hairBlue = [0.24, 0.41, 0.64];
+      const hairLight = [0.35, 0.55, 0.80];
+
+      // Olive Cargo Pants + Armored Shin-Guard Explorer Boots
+      drawPart(vp, px, py, pz, yw, -0.14, 0.40, 0, 0.22, 0.36, 0.24, olivePants, limbSwing);
+      drawPart(vp, px, py, pz, yw,  0.14, 0.40, 0, 0.22, 0.36, 0.24, olivePants, -limbSwing);
+      drawPart(vp, px, py, pz, yw, -0.14, 0.18, 0, 0.24, 0.22, 0.26, steel, limbSwing);
+      drawPart(vp, px, py, pz, yw,  0.14, 0.18, 0, 0.24, 0.22, 0.26, steel, -limbSwing);
+      drawPart(vp, px, py, pz, yw, -0.14, 0.07, -0.03, 0.25, 0.13, 0.30, bootLeather, limbSwing);
+      drawPart(vp, px, py, pz, yw,  0.14, 0.07, -0.03, 0.25, 0.13, 0.30, bootLeather, -limbSwing);
+      drawPart(vp, px, py, pz, yw, -0.14, 0.12, -0.05, 0.26, 0.05, 0.26, state.owned.boots_speed ? [0.15, 0.90, 1.0] : orangeJacket, limbSwing);
+      drawPart(vp, px, py, pz, yw,  0.14, 0.12, -0.05, 0.26, 0.05, 0.26, state.owned.boots_speed ? [0.15, 0.90, 1.0] : orangeJacket, -limbSwing);
+
+      // Purple Inner Tunic (lower hem + chest) & High-Collar Orange Cropped Jacket
+      drawPart(vp, px, py, pz, yw, 0, 0.72, 0, 0.46, 0.48, 0.28, purpleTunic);
+      drawPart(vp, px, py, pz, yw, 0, 0.94, 0.04, 0.54, 0.40, 0.26, orangeJacket); // Back & shoulders
+      drawPart(vp, px, py, pz, yw, -0.19, 0.94, -0.07, 0.18, 0.40, 0.20, orangeJacket); // Left lapel
+      drawPart(vp, px, py, pz, yw,  0.19, 0.94, -0.07, 0.18, 0.40, 0.20, orangeJacket); // Right lapel
+      // Tall High Collar around neck
+      drawPart(vp, px, py, pz, yw, 0, 1.15, 0.08, 0.44, 0.14, 0.16, orangeJacket);
+      drawPart(vp, px, py, pz, yw, -0.19, 1.15, -0.02, 0.10, 0.14, 0.24, orangeJacket);
+      drawPart(vp, px, py, pz, yw,  0.19, 1.15, -0.02, 0.10, 0.14, 0.24, orangeJacket);
+
+      // Arms + Heavy Metallic Gauntlets + Knuckles
+      drawPart(vp, px, py, pz, yw, -0.36, 0.98, 0, 0.18, 0.24, 0.20, orangeJacket, -limbSwing);
+      drawPart(vp, px, py, pz, yw, -0.38, 0.74, 0, 0.24, 0.26, 0.24, steel, -limbSwing);
+      drawPart(vp, px, py, pz, yw, -0.38, 0.80, 0, 0.26, 0.06, 0.26, darkSteel, -limbSwing);
+      drawPart(vp, px, py, pz, yw, -0.38, 0.58, 0, 0.22, 0.14, 0.22, [0.48, 0.32, 0.22], -limbSwing);
+
       const rightArmPitch = state.buildMode ? -0.45 : -0.75 + limbSwing * 0.35;
-      drawPart(vp, px, py, pz, yw,  0.35, 0.85, -0.05, 0.16, 0.46, 0.18, [0.10, 0.48, 0.88], rightArmPitch);
+      drawPart(vp, px, py, pz, yw,  0.36, 0.98, -0.02, 0.18, 0.24, 0.20, orangeJacket, rightArmPitch);
+      drawPart(vp, px, py, pz, yw,  0.38, 0.78, -0.10, 0.24, 0.26, 0.24, steel, rightArmPitch);
+      drawPart(vp, px, py, pz, yw,  0.38, 0.83, -0.10, 0.26, 0.06, 0.26, darkSteel, rightArmPitch);
+
       // Held Sci-Fi Blaster (Play) or Selected Block (Build)
       if (state.buildMode) {
         const bCol = BLOCKS[state.selectedSlot]?.color || [0.8, 0.8, 0.8];
-        drawPart(vp, px, py, pz, yw, 0.36, 0.72, -0.34, 0.20, 0.20, 0.20, bCol);
+        drawPart(vp, px, py, pz, yw, 0.38, 0.70, -0.36, 0.20, 0.20, 0.20, bCol);
       } else {
         const blCol = state.owned.blaster_mk2 ? [1.0, 0.72, 0.15] : [0.22, 0.88, 1.0];
-        drawPart(vp, px, py, pz, yw, 0.36, 0.76, -0.32, 0.10, 0.12, 0.34, [0.20, 0.24, 0.32]);
-        drawPart(vp, px, py, pz, yw, 0.36, 0.78, -0.46, 0.08, 0.08, 0.14, blCol);
+        drawPart(vp, px, py, pz, yw, 0.38, 0.74, -0.34, 0.11, 0.13, 0.36, [0.20, 0.24, 0.32]);
+        drawPart(vp, px, py, pz, yw, 0.38, 0.76, -0.48, 0.09, 0.09, 0.16, blCol);
       }
-      // Head, Hair, Expressive Eyes, Visor Cap
-      drawPart(vp, px, py, pz, yw, 0, 1.36, 0, 0.44, 0.44, 0.44, [0.95, 0.76, 0.61]);
-      drawPart(vp, px, py, pz, yw, -0.10, 1.38, -0.22, 0.09, 0.09, 0.04, [1.0, 1.0, 1.0]);
-      drawPart(vp, px, py, pz, yw,  0.10, 1.38, -0.22, 0.09, 0.09, 0.04, [1.0, 1.0, 1.0]);
-      drawPart(vp, px, py, pz, yw, -0.10, 1.38, -0.23, 0.05, 0.06, 0.04, [0.10, 0.12, 0.18]);
-      drawPart(vp, px, py, pz, yw,  0.10, 1.38, -0.23, 0.05, 0.06, 0.04, [0.10, 0.12, 0.18]);
-      drawPart(vp, px, py, pz, yw,  0, 1.24, -0.22, 0.14, 0.04, 0.03, [0.78, 0.36, 0.32]);
-      drawPart(vp, px, py, pz, yw,  0, 1.44, 0.04, 0.48, 0.24, 0.46, [0.28, 0.18, 0.12]);
-      drawPart(vp, px, py, pz, yw,  0, 1.56, 0, 0.50, 0.14, 0.50, [1.0, 0.38, 0.30]);
-      drawPart(vp, px, py, pz, yw,  0, 1.52, -0.26, 0.46, 0.06, 0.16, [0.25, 0.92, 1.0]);
+
+      // Expressive Head, Eyebrows, Eyes & Layered Spiky Blue Hair
+      drawPart(vp, px, py, pz, yw, 0, 1.38, 0, 0.44, 0.44, 0.42, skin);
+      drawPart(vp, px, py, pz, yw, -0.10, 1.39, -0.21, 0.09, 0.09, 0.04, [1.0, 1.0, 1.0]);
+      drawPart(vp, px, py, pz, yw,  0.10, 1.39, -0.21, 0.09, 0.09, 0.04, [1.0, 1.0, 1.0]);
+      drawPart(vp, px, py, pz, yw, -0.10, 1.39, -0.22, 0.05, 0.06, 0.04, [0.10, 0.12, 0.18]);
+      drawPart(vp, px, py, pz, yw,  0.10, 1.39, -0.22, 0.05, 0.06, 0.04, [0.10, 0.12, 0.18]);
+      drawPart(vp, px, py, pz, yw, -0.10, 1.46, -0.22, 0.11, 0.03, 0.03, [0.14, 0.16, 0.22]); // Left brow
+      drawPart(vp, px, py, pz, yw,  0.10, 1.46, -0.22, 0.11, 0.03, 0.03, [0.14, 0.16, 0.22]); // Right brow
+      drawPart(vp, px, py, pz, yw,  0, 1.26, -0.21, 0.12, 0.03, 0.03, [0.76, 0.38, 0.34]);     // Mouth
+
+      // Spiky Blue Hair Crown & Bangs
+      drawPart(vp, px, py, pz, yw, 0, 1.56, 0.04, 0.48, 0.20, 0.46, hairBlue);
+      drawPart(vp, px, py, pz, yw, 0, 1.45, 0.18, 0.46, 0.28, 0.14, hairBlue);
+      drawPart(vp, px, py, pz, yw, -0.12, 1.68, -0.02, 0.18, 0.22, 0.18, hairLight, -0.35);
+      drawPart(vp, px, py, pz, yw,  0.10, 1.70,  0.02, 0.20, 0.26, 0.20, hairBlue, -0.45);
+      drawPart(vp, px, py, pz, yw,  0.00, 1.66,  0.16, 0.22, 0.22, 0.20, hairLight, -0.65);
+      drawPart(vp, px, py, pz, yw, -0.22, 1.55, -0.04, 0.12, 0.18, 0.16, hairBlue, -0.25);
+      drawPart(vp, px, py, pz, yw,  0.22, 1.55, -0.04, 0.12, 0.18, 0.16, hairBlue, -0.25);
+      drawPart(vp, px, py, pz, yw, -0.08, 1.53, -0.20, 0.14, 0.10, 0.12, hairLight, 0.35);
     }
 
     // Multi-Part 3D Pet Companion (Body, Head, Floppy Ears, Wagging Tail, Eyes)
