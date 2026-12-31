@@ -51,7 +51,7 @@ class VsmartRepositoryTest {
         val custom = WorldSummary(
             id = "custom_test_1",
             name = "My Sky Island",
-            theme = WorldTheme.CITY,
+            theme = WorldTheme.DREAM_CITY,
             creatorName = "SkyBuilder",
             isCustom = true,
             moderationStatus = ModerationStatus.PRIVATE,

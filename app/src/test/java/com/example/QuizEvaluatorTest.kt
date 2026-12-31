@@ -86,7 +86,7 @@ class QuizEvaluatorTest {
     @Test
     fun `quiz bank avoids immediate repeat and scales difficulty`() {
         val q1 = QuizBank.nextQuestion(QuizCategory.MIXED, QuizDifficulty.EASY)
-        val q2 = QuizBank.nextQuestion(QuizCategory.MIXED, QuizDifficulty.EASY, avoidId = q1.id)
+        val q2 = QuizBank.nextQuestion(QuizCategory.MIXED, QuizDifficulty.EASY, excludeId = q1.id)
         assertNotEquals(q1.id, q2.id)
         assertEquals(QuizDifficulty.GENIUS, QuizBank.pickDifficultyForLevel(level = 4, streak = 0))
         assertEquals(QuizDifficulty.MEDIUM, QuizBank.pickDifficultyForLevel(level = 1, streak = 2))
