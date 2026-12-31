@@ -66,13 +66,18 @@
     ambientStep: 0,
     startAmbient() {
       if (this.ambientTimer) return;
-      const notes = [261.6, 329.6, 392.0, 523.3, 392.0, 329.6];
+      // Upbeat Jungle Adventure pentatonic melody + warm bassline
+      const melody = [523.25, 659.25, 783.99, 659.25, 587.33, 659.25, 783.99, 880.0, 783.99, 659.25, 587.33, 523.25];
+      const bass   = [130.81, 0,      196.00, 0,      146.83, 0,      196.00, 0,     164.81, 0,      146.83, 0];
       this.ambientTimer = setInterval(() => {
         if (this.muted || this.adMuted || this.hiddenMuted) return;
-        const f = notes[this.ambientStep % notes.length];
+        const idx = this.ambientStep % melody.length;
         this.ambientStep++;
-        this.tone(f, f * 1.005, 0.45, "sine", 0.025);
-      }, 650);
+        const m = melody[idx];
+        const b = bass[idx];
+        this.tone(m, m * 1.002, 0.24, "triangle", 0.032);
+        if (b > 0) this.tone(b, b * 0.99, 0.32, "sine", 0.042);
+      }, 340);
     },
     stopAmbient() {
       if (this.ambientTimer) {

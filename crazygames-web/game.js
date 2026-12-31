@@ -26,11 +26,15 @@
     hudHp: document.getElementById("hud-hp"),
     hudShield: document.getElementById("hud-shield"),
     hudWave: document.getElementById("hud-wave"),
+    hudForge: document.getElementById("hud-forge"),
     hudMission: document.getElementById("hud-mission"),
     hudFps: document.getElementById("hud-fps"),
     hurtFlash: document.getElementById("hurt-flash"),
     crosshair: document.getElementById("crosshair"),
     minimap: document.getElementById("minimap"),
+    fullmap: document.getElementById("fullmap-modal"),
+    fullmapCanvas: document.getElementById("fullmap-canvas"),
+    btnCloseFullmap: document.getElementById("btn-close-fullmap"),
     hotbar: document.getElementById("hotbar"),
     toast: document.getElementById("toast"),
     interactPrompt: document.getElementById("interact-prompt"),
@@ -75,8 +79,8 @@
     { id: "pet_dragon", name: "Sparky Pet", desc: "Golden companion glow", cost: 180 },
   ];
 
-  const WORLD_SIZE = 48;
-  const WORLD_HEIGHT = 24;
+  const WORLD_SIZE = 56;
+  const WORLD_HEIGHT = 26;
   const voxels = new Uint8Array(WORLD_SIZE * WORLD_HEIGHT * WORLD_SIZE);
   const undoStack = [];
 
@@ -92,6 +96,7 @@
     coins: 250,
     starsTotal: 0,
     quizLevel: 1,
+    quizzesSolved: 0,
     hp: 100,
     maxHp: 100,
     shield: 50,
@@ -108,13 +113,15 @@
   };
 
   const player = {
-    x: 24, y: 12, z: 24,
+    x: 28, y: 12, z: 28,
     vx: 0, vy: 0, vz: 0,
     yaw: 0, pitch: 0.25,
     onGround: false,
     walkPhase: 0,
     isMoving: false,
-    petX: 22, petY: 12, petZ: 22,
+    actionTimer: 0,
+    actionType: "NONE",
+    petX: 26, petY: 12, petZ: 26,
   };
 
   const entities = {
@@ -137,6 +144,7 @@
       state.coins = saved.coins ?? 250;
       state.starsTotal = saved.starsTotal ?? 0;
       state.quizLevel = saved.quizLevel ?? 1;
+      state.quizzesSolved = saved.quizzesSolved ?? 0;
       state.bestWave = saved.bestWave ?? 1;
       state.lastDailyDay = saved.lastDailyDay ?? 0;
       state.owned = saved.owned ?? {};
@@ -152,6 +160,7 @@
       coins: state.coins,
       starsTotal: state.starsTotal,
       quizLevel: state.quizLevel,
+      quizzesSolved: state.quizzesSolved,
       bestWave: state.bestWave,
       lastDailyDay: state.lastDailyDay,
       owned: state.owned,
@@ -193,6 +202,18 @@
     return true;
   }
 
+  function getGroundY(x, z) {
+    const gx = Math.max(0, Math.min(WORLD_SIZE - 1, Math.floor(x)));
+    const gz = Math.max(0, Math.min(WORLD_SIZE - 1, Math.floor(z)));
+    for (let y = WORLD_HEIGHT - 2; y >= 1; y--) {
+      const b = getBlock(gx, y, gz);
+      if (b !== 0 && b !== 11) {
+        return y + 1;
+      }
+    }
+    return 7;
+  }
+
   function generateWorld(universe) {
     voxels.fill(0);
     undoStack.length = 0;
@@ -205,72 +226,132 @@
     const isQuiz = universe === "QUIZ";
     const cx = WORLD_SIZE / 2;
     const cz = WORLD_SIZE / 2;
+    const lakeCx = cx + 9;
+    const lakeCz = cz - 1;
 
     for (let x = 0; x < WORLD_SIZE; x++) {
       for (let z = 0; z < WORLD_SIZE; z++) {
         const dx = x - cx;
         const dz = z - cz;
         const dist = Math.sqrt(dx * dx + dz * dz);
-        if (dist > 22) continue;
+        const ldx = x - lakeCx;
+        const ldz = z - lakeCz;
+        const lakeDist = Math.sqrt(ldx * ldx + ldz * ldz);
 
-        const hill = Math.floor(
-          6 + Math.sin(x * 0.22) * 1.6 + Math.cos(z * 0.22) * 1.6 +
-          (isQuiz ? Math.sin((x + z) * 0.15) * 1.2 : 0)
-        );
+        // Border ridge to frame the jungle valley without void holes
+        const edgeDist = Math.min(x, WORLD_SIZE - 1 - x, z, WORLD_SIZE - 1 - z);
+        if (edgeDist <= 1) {
+          const ridgeH = 9 + ((x + z) % 2);
+          for (let y = 0; y <= ridgeH; y++) {
+            setBlock(x, y, z, y >= ridgeH - 1 ? (isQuiz ? 4 : 1) : 9);
+          }
+          continue;
+        }
+
+        // Sunken jungle lake with sandy beach (no water holes on hills)
+        if (!isQuiz && lakeDist < 4.3) {
+          for (let y = 0; y <= 3; y++) setBlock(x, y, z, y < 2 ? 9 : 2);
+          setBlock(x, 4, z, 7);
+          setBlock(x, 5, z, 7);
+          continue;
+        }
+        if (!isQuiz && lakeDist < 5.7) {
+          for (let y = 0; y <= 5; y++) setBlock(x, y, z, y === 5 ? 2 : (y < 3 ? 9 : 10));
+          continue;
+        }
+
+        // Smoothly blended rolling jungle hills around flat center plaza
+        const blend = Math.min(1, Math.max(0, (dist - 4.5) / 5.5));
+        const rawHill =
+          Math.sin(x * 0.14) * 1.4 +
+          Math.cos(z * 0.14) * 1.4 +
+          (isQuiz ? Math.sin((x + z) * 0.12) * 0.9 : Math.sin((x - z) * 0.09) * 0.6);
+        const hill = Math.max(5, Math.min(11, Math.round(6 + rawHill * blend)));
         const topId = isQuiz ? ((x + z) % 4 === 0 ? 4 : 3) : 1;
+
         for (let y = 0; y <= hill; y++) {
           setBlock(x, y, z, y === hill ? topId : (y < hill - 2 ? 9 : 10));
         }
+      }
+    }
 
-        // Pond
-        if (!isQuiz && dx > 5 && dx < 12 && dz > -4 && dz < 4) {
-          setBlock(x, hill, z, 7);
+    // Center Spawn Plaza (flat y=6)
+    for (let x = cx - 3; x <= cx + 3; x++) {
+      for (let z = cz - 3; z <= cz + 3; z++) {
+        for (let y = 0; y <= 6; y++) {
+          setBlock(x, y, z, y === 6 ? 3 : (y < 4 ? 9 : 10));
         }
       }
     }
+    setBlock(cx, 6, cz, 8);
 
-    // Center Spawn Tower / Plaza
-    for (let x = 21; x <= 27; x++) {
-      for (let z = 21; z <= 27; z++) {
-        setBlock(x, 7, z, 3);
-      }
+    // Ancient Jungle Stone Ruins (pillars)
+    const ruinSpots = [
+      [cx - 10, cz - 8],
+      [cx + 12, cz + 10],
+      [cx - 12, cz + 11],
+    ];
+    for (const [rx, rz] of ruinSpots) {
+      const gy = getGroundY(rx, rz);
+      setBlock(rx, gy, rz, 9);
+      setBlock(rx, gy + 1, rz, 9);
+      setBlock(rx, gy + 2, rz, isQuiz ? 4 : 8);
     }
-    // Trees
-    const treeSpots = [[14, 15], [33, 16], [15, 32], [34, 31], [24, 12]];
-    for (const [tx, tz] of treeSpots) {
-      let ty = WORLD_HEIGHT - 1;
-      while (ty > 1 && getBlock(tx, ty, tz) === 0) ty--;
-      if (ty > 2) {
-        for (let h = 1; h <= 3; h++) setBlock(tx, ty + h, tz, 10);
-        for (let lx = -1; lx <= 1; lx++) {
-          for (let lz = -1; lz <= 1; lz++) {
-            setBlock(tx + lx, ty + 4, tz + lz, 11);
-            if (Math.abs(lx) + Math.abs(lz) <= 1) setBlock(tx + lx, ty + 5, tz + lz, 11);
+
+    // Lush Multi-Layer Jungle Trees
+    const treeSpots = [
+      [12, 12], [18, 10], [36, 11], [44, 14],
+      [10, 24], [14, 38], [22, 44], [34, 42],
+      [44, 36], [46, 22], [24, 14], [38, 18],
+      [16, 46], [42, 45],
+    ];
+    for (let i = 0; i < treeSpots.length; i++) {
+      const [tx, tz] = treeSpots[i];
+      const ty = getGroundY(tx, tz) - 1;
+      if (getBlock(tx, ty, tz) === 7 || ty < 4) continue;
+      const trunkH = 3 + (i % 2);
+      for (let h = 1; h <= trunkH; h++) setBlock(tx, ty + h, tz, 10);
+      const topY = ty + trunkH;
+      for (let lx = -2; lx <= 2; lx++) {
+        for (let lz = -2; lz <= 2; lz++) {
+          if (Math.abs(lx) === 2 && Math.abs(lz) === 2) continue;
+          setBlock(tx + lx, topY + 1, tz + lz, 11);
+        }
+      }
+      for (let lx = -1; lx <= 1; lx++) {
+        for (let lz = -1; lz <= 1; lz++) {
+          setBlock(tx + lx, topY + 2, tz + lz, 11);
+          if (Math.abs(lx) + Math.abs(lz) <= 1) {
+            setBlock(tx + lx, topY + 3, tz + lz, 11);
           }
         }
       }
     }
 
-    // Stars
-    for (let i = 0; i < 6; i++) {
-      const ang = (i / 6) * Math.PI * 2;
-      const sx = cx + Math.cos(ang) * 12;
-      const sz = cz + Math.sin(ang) * 12;
-      entities.stars.push({ x: sx, y: 10.5, z: sz, collected: false });
+    // Ground-snapped Stars
+    for (let i = 0; i < 8; i++) {
+      const ang = (i / 8) * Math.PI * 2 + 0.2;
+      const r = 11 + (i % 2) * 5;
+      const sx = Math.max(4, Math.min(WORLD_SIZE - 5, cx + Math.cos(ang) * r));
+      const sz = Math.max(4, Math.min(WORLD_SIZE - 5, cz + Math.sin(ang) * r));
+      const sy = getGroundY(sx, sz) + 1.1;
+      entities.stars.push({ x: sx, y: sy, z: sz, collected: false });
     }
 
-    // Quiz Chests
-    const chestCount = isQuiz ? 5 : 2;
+    // Ground-snapped Quiz Chests (plus Golden Tool Forge Box when ready)
+    const chestCount = isQuiz ? 5 : 3;
     for (let i = 0; i < chestCount; i++) {
       const ang = (i / chestCount) * Math.PI * 2 + 0.5;
-      const qx = cx + Math.cos(ang) * 9;
-      const qz = cz + Math.sin(ang) * 9;
-      entities.chests.push({ x: qx, y: 8.5, z: qz, opened: false });
+      const r = 9.5 + (i % 2) * 4.5;
+      const qx = Math.max(4, Math.min(WORLD_SIZE - 5, cx + Math.cos(ang) * r));
+      const qz = Math.max(4, Math.min(WORLD_SIZE - 5, cz + Math.sin(ang) * r));
+      const qy = getGroundY(qx, qz) + 0.5;
+      entities.chests.push({ x: qx, y: qy, z: qz, opened: false, isToolBox: false });
     }
 
     spawnBotWave(3);
     player.x = cx + 0.5;
-    player.y = 11;
+    player.y = getGroundY(cx + 0.5, cz + 0.5) + 0.2;
     player.z = cz + 0.5;
     player.vx = 0; player.vy = 0; player.vz = 0;
     player.petX = player.x - 1.5;
@@ -282,12 +363,20 @@
   function spawnBotWave(count) {
     entities.bots = entities.bots.filter((b) => !b.popped);
     for (let i = 0; i < count; i++) {
-      const ang = Math.random() * Math.PI * 2;
-      const r = 10 + Math.random() * 7;
+      let bx = WORLD_SIZE / 2;
+      let bz = WORLD_SIZE / 2;
+      for (let tries = 0; tries < 8; tries++) {
+        const ang = Math.random() * Math.PI * 2;
+        const r = 10 + Math.random() * 11;
+        bx = Math.max(4, Math.min(WORLD_SIZE - 5, WORLD_SIZE / 2 + Math.cos(ang) * r));
+        bz = Math.max(4, Math.min(WORLD_SIZE - 5, WORLD_SIZE / 2 + Math.sin(ang) * r));
+        const gy = getGroundY(bx, bz);
+        if (getBlock(Math.floor(bx), Math.floor(gy - 1), Math.floor(bz)) !== 7) break;
+      }
       entities.bots.push({
-        x: WORLD_SIZE / 2 + Math.cos(ang) * r,
-        y: 10,
-        z: WORLD_SIZE / 2 + Math.sin(ang) * r,
+        x: bx,
+        y: getGroundY(bx, bz) + 0.45,
+        z: bz,
         hp: 2,
         popped: false,
       });
@@ -637,10 +726,13 @@
     const fz = -Math.cos(player.yaw) * Math.cos(player.pitch);
     const speed = state.owned.blaster_mk2 ? 32 : 20;
     entities.bolts.push({
-      x: player.x, y: player.y + 1.3, z: player.z,
+      x: player.x + fx * 0.5, y: player.y + 1.3 + fy * 0.3, z: player.z + fz * 0.5,
       vx: fx * speed, vy: fy * speed, vz: fz * speed,
       life: 1.4,
     });
+    player.actionType = "SHOOT";
+    player.actionTimer = 0.24;
+    spawnParticles(player.x + fx * 0.7, player.y + 1.25, player.z + fz * 0.7, state.owned.blaster_mk2 ? [1.0, 0.78, 0.2] : [0.25, 0.95, 1.0], 3);
     window.VsmartAudio.playBlaster();
   }
 
@@ -660,6 +752,8 @@
   function handlePrimaryAction() {
     if (state.screen !== "PLAY" || state.paused || state.adPaused) return;
     if (state.buildMode) {
+      player.actionType = "SWING";
+      player.actionTimer = 0.24;
       const hit = raycastBlock();
       if (hit && hit.hy > 0) {
         const oldId = getBlock(hit.hx, hit.hy, hit.hz);
@@ -684,6 +778,8 @@
       return;
     }
     if (state.buildMode) {
+      player.actionType = "SWING";
+      player.actionTimer = 0.24;
       const hit = raycastBlock();
       if (hit) {
         const blockId = BLOCKS[state.selectedSlot].id;
@@ -866,10 +962,17 @@
       player.vy = 0;
     }
 
-    // Pet follow
+    // Action timer decay
+    if (player.actionTimer > 0) {
+      player.actionTimer = Math.max(0, player.actionTimer - dt);
+      if (player.actionTimer === 0) player.actionType = "NONE";
+    }
+
+    // Pet follow (ground-snapped)
     player.petX += (player.x - 1.3 - player.petX) * Math.min(1, dt * 4);
     player.petZ += (player.z - 1.3 - player.petZ) * Math.min(1, dt * 4);
-    player.petY += (player.y + 0.4 - player.petY) * Math.min(1, dt * 6);
+    const petTargetY = Math.max(player.y + 0.3, getGroundY(player.petX, player.petZ) + 0.15);
+    player.petY += (petTargetY - player.petY) * Math.min(1, dt * 6);
 
     // Particles
     for (let i = entities.particles.length - 1; i >= 0; i--) {
@@ -945,6 +1048,7 @@
         bot.x += (dx / d) * 2.2 * dt;
         bot.z += (dz / d) * 2.2 * dt;
       }
+      bot.y = getGroundY(bot.x, bot.z) + 0.45;
       if (d < 1.25 && Math.abs(player.y - bot.y) < 1.6 && state.hurtCooldown <= 0) {
         state.hurtCooldown = 0.9;
         let dmg = 14;
@@ -1141,8 +1245,10 @@
 
     // High-Detail Hero Avatar (Spiky Blue Hair, High-Collar Orange Jacket, Purple Tunic, Heavy Metallic Gauntlets, Olive Pants, Armored Boots)
     if (state.screen === "PLAY" && !state.firstPerson) {
-      const limbSwing = player.isMoving ? Math.sin(player.walkPhase) * 0.55 : Math.sin(now * 0.002) * 0.04;
-      const idleBob = player.isMoving ? Math.abs(Math.sin(player.walkPhase)) * 0.05 : Math.sin(now * 0.003) * 0.02;
+      const limbSwing = player.isMoving ? Math.sin(player.walkPhase) * 0.62 : Math.sin(now * 0.002) * 0.04;
+      const idleBob = player.isMoving ? Math.abs(Math.sin(player.walkPhase)) * 0.06 : Math.sin(now * 0.003) * 0.02;
+      const runLean = player.isMoving ? 0.10 : 0;
+      const actionKick = player.actionTimer > 0 ? Math.sin((player.actionTimer / 0.24) * Math.PI) : 0;
       const px = player.x, py = player.y + idleBob, pz = player.z, yw = player.yaw;
 
       const olivePants = [0.25, 0.42, 0.27];
@@ -1166,14 +1272,14 @@
       drawPart(vp, px, py, pz, yw,  0.14, 0.12, -0.05, 0.26, 0.05, 0.26, state.owned.boots_speed ? [0.15, 0.90, 1.0] : orangeJacket, -limbSwing);
 
       // Purple Inner Tunic (lower hem + chest) & High-Collar Orange Cropped Jacket
-      drawPart(vp, px, py, pz, yw, 0, 0.72, 0, 0.46, 0.48, 0.28, purpleTunic);
-      drawPart(vp, px, py, pz, yw, 0, 0.94, 0.04, 0.54, 0.40, 0.26, orangeJacket); // Back & shoulders
-      drawPart(vp, px, py, pz, yw, -0.19, 0.94, -0.07, 0.18, 0.40, 0.20, orangeJacket); // Left lapel
-      drawPart(vp, px, py, pz, yw,  0.19, 0.94, -0.07, 0.18, 0.40, 0.20, orangeJacket); // Right lapel
+      drawPart(vp, px, py, pz, yw, 0, 0.72, 0, 0.46, 0.48, 0.28, purpleTunic, runLean);
+      drawPart(vp, px, py, pz, yw, 0, 0.94, 0.04, 0.54, 0.40, 0.26, orangeJacket, runLean); // Back & shoulders
+      drawPart(vp, px, py, pz, yw, -0.19, 0.94, -0.07, 0.18, 0.40, 0.20, orangeJacket, runLean); // Left lapel
+      drawPart(vp, px, py, pz, yw,  0.19, 0.94, -0.07, 0.18, 0.40, 0.20, orangeJacket, runLean); // Right lapel
       // Tall High Collar around neck
-      drawPart(vp, px, py, pz, yw, 0, 1.15, 0.08, 0.44, 0.14, 0.16, orangeJacket);
-      drawPart(vp, px, py, pz, yw, -0.19, 1.15, -0.02, 0.10, 0.14, 0.24, orangeJacket);
-      drawPart(vp, px, py, pz, yw,  0.19, 1.15, -0.02, 0.10, 0.14, 0.24, orangeJacket);
+      drawPart(vp, px, py, pz, yw, 0, 1.15, 0.08, 0.44, 0.14, 0.16, orangeJacket, runLean);
+      drawPart(vp, px, py, pz, yw, -0.19, 1.15, -0.02, 0.10, 0.14, 0.24, orangeJacket, runLean);
+      drawPart(vp, px, py, pz, yw,  0.19, 1.15, -0.02, 0.10, 0.14, 0.24, orangeJacket, runLean);
 
       // Arms + Heavy Metallic Gauntlets + Knuckles
       drawPart(vp, px, py, pz, yw, -0.36, 0.98, 0, 0.18, 0.24, 0.20, orangeJacket, -limbSwing);
@@ -1181,7 +1287,8 @@
       drawPart(vp, px, py, pz, yw, -0.38, 0.80, 0, 0.26, 0.06, 0.26, darkSteel, -limbSwing);
       drawPart(vp, px, py, pz, yw, -0.38, 0.58, 0, 0.22, 0.14, 0.22, [0.48, 0.32, 0.22], -limbSwing);
 
-      const rightArmPitch = state.buildMode ? -0.45 : -0.75 + limbSwing * 0.35;
+      const actionOffset = player.actionType === "SHOOT" ? actionKick * 0.45 : (player.actionType === "SWING" ? -actionKick * 0.95 : 0);
+      const rightArmPitch = (state.buildMode ? -0.45 : -0.75 + limbSwing * 0.35) + actionOffset;
       drawPart(vp, px, py, pz, yw,  0.36, 0.98, -0.02, 0.18, 0.24, 0.20, orangeJacket, rightArmPitch);
       drawPart(vp, px, py, pz, yw,  0.38, 0.78, -0.10, 0.24, 0.26, 0.24, steel, rightArmPitch);
       drawPart(vp, px, py, pz, yw,  0.38, 0.83, -0.10, 0.26, 0.06, 0.26, darkSteel, rightArmPitch);
@@ -1189,11 +1296,15 @@
       // Held Sci-Fi Blaster (Play) or Selected Block (Build)
       if (state.buildMode) {
         const bCol = BLOCKS[state.selectedSlot]?.color || [0.8, 0.8, 0.8];
-        drawPart(vp, px, py, pz, yw, 0.38, 0.70, -0.36, 0.20, 0.20, 0.20, bCol);
+        drawPart(vp, px, py, pz, yw, 0.38, 0.70 + actionKick * 0.12, -0.36, 0.20, 0.20, 0.20, bCol, actionOffset);
       } else {
         const blCol = state.owned.blaster_mk2 ? [1.0, 0.72, 0.15] : [0.22, 0.88, 1.0];
-        drawPart(vp, px, py, pz, yw, 0.38, 0.74, -0.34, 0.11, 0.13, 0.36, [0.20, 0.24, 0.32]);
-        drawPart(vp, px, py, pz, yw, 0.38, 0.76, -0.48, 0.09, 0.09, 0.16, blCol);
+        const recoilZ = player.actionType === "SHOOT" ? actionKick * 0.08 : 0;
+        drawPart(vp, px, py, pz, yw, 0.38, 0.74, -0.34 + recoilZ, 0.11, 0.13, 0.36, [0.20, 0.24, 0.32], actionOffset * 0.5);
+        drawPart(vp, px, py, pz, yw, 0.38, 0.76, -0.48 + recoilZ, 0.09, 0.09, 0.16, blCol, actionOffset * 0.5);
+        if (player.actionType === "SHOOT" && actionKick > 0.35) {
+          drawPart(vp, px, py, pz, yw, 0.38, 0.76, -0.64, 0.16, 0.16, 0.16, [1.0, 0.94, 0.45]);
+        }
       }
 
       // Expressive Head, Eyebrows, Eyes & Layered Spiky Blue Hair
@@ -1246,10 +1357,13 @@
     }
     for (const c of entities.chests) {
       if (!c.opened) {
-        drawBox(vp, c.x, c.y + bob * 0.25, c.z, 0.88, 0.78, 0.88, [0.58, 0.36, 0.98]);
-        drawBox(vp, c.x, c.y + bob * 0.25 + 0.42, c.z, 0.92, 0.12, 0.92, [1.0, 0.82, 0.20]);
-        // Tall glowing sky beacon so Mystery Boxes are easy to spot on the map
-        drawBox(vp, c.x, c.y + 8.0, c.z, 0.16, 15.0, 0.16, [0.68, 0.45, 1.0]);
+        const bodyCol = c.isToolBox ? [1.00, 0.78, 0.15] : [0.58, 0.36, 0.98];
+        const trimCol = c.isToolBox ? [0.25, 0.92, 1.00] : [1.00, 0.82, 0.20];
+        const beamCol = c.isToolBox ? [1.00, 0.85, 0.20] : [0.68, 0.45, 1.00];
+        drawBox(vp, c.x, c.y + bob * 0.25, c.z, 0.88, 0.78, 0.88, bodyCol);
+        drawBox(vp, c.x, c.y + bob * 0.25 + 0.42, c.z, 0.92, 0.12, 0.92, trimCol);
+        // Tall glowing sky beacon so Mystery & Tool Forge Boxes are easy to spot on the map
+        drawBox(vp, c.x, c.y + 8.0, c.z, c.isToolBox ? 0.22 : 0.16, 15.0, c.isToolBox ? 0.22 : 0.16, beamCol);
       }
     }
     for (let idxBot = 0; idxBot < entities.bots.length; idxBot++) {
@@ -1272,52 +1386,94 @@
     if (state.screen === "PLAY" && now - lastMinimapMs >= 80) {
       lastMinimapMs = now;
       drawMinimap();
+      if (ui.fullmap && !ui.fullmap.classList.contains("hidden")) {
+        renderMapCanvas(ui.fullmapCanvas);
+      }
     }
   }
 
-  function drawMinimap() {
-    const ctx = ui.minimap.getContext("2d");
-    const w = ui.minimap.width, h = ui.minimap.height;
+  function renderMapCanvas(targetCanvas) {
+    if (!targetCanvas) return;
+    const ctx = targetCanvas.getContext("2d");
+    const w = targetCanvas.width, h = targetCanvas.height;
     ctx.clearRect(0, 0, w, h);
     const scale = w / WORLD_SIZE;
-    // Island circle
-    ctx.fillStyle = "rgba(34, 197, 94, 0.25)";
-    ctx.beginPath();
-    ctx.arc(w / 2, h / 2, 22 * scale, 0, Math.PI * 2);
-    ctx.fill();
-    // Stars (gold)
+    const cx = WORLD_SIZE / 2;
+    const cz = WORLD_SIZE / 2;
+
+    // Jungle valley background
+    ctx.fillStyle = state.universe === "QUIZ" ? "#1e293b" : "#166534";
+    ctx.fillRect(0, 0, w, h);
+
+    // Center plaza
+    ctx.fillStyle = "#e2e8f0";
+    ctx.fillRect((cx - 3.5) * scale, (cz - 3.5) * scale, 7 * scale, 7 * scale);
+
+    // Sunken jungle lake
+    if (state.universe !== "QUIZ") {
+      ctx.fillStyle = "#d97706";
+      ctx.beginPath();
+      ctx.arc((cx + 9) * scale, (cz - 1) * scale, 5.7 * scale, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#0284c7";
+      ctx.beginPath();
+      ctx.arc((cx + 9) * scale, (cz - 1) * scale, 4.3 * scale, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Stars (gold squares)
     ctx.fillStyle = "#facc15";
+    const starSz = Math.max(4, Math.round(scale * 0.8));
     for (const s of entities.stars) {
       if (!s.collected) {
-        ctx.fillRect(s.x * scale - 2, s.z * scale - 2, 4, 4);
+        ctx.fillRect(s.x * scale - starSz / 2, s.z * scale - starSz / 2, starSz, starSz);
       }
     }
-    // Mystery Quiz Boxes (bright purple)
-    ctx.fillStyle = "#c084fc";
+
+    // Mystery Quiz Boxes (purple) & Golden Tool Forge Boxes (gold + white ring)
+    const boxR = Math.max(4, Math.round(scale * 0.9));
     for (const c of entities.chests) {
       if (!c.opened) {
+        ctx.fillStyle = c.isToolBox ? "#facc15" : "#c084fc";
         ctx.beginPath();
-        ctx.arc(c.x * scale, c.z * scale, 4, 0, Math.PI * 2);
+        ctx.arc(c.x * scale, c.z * scale, c.isToolBox ? boxR * 1.3 : boxR, 0, Math.PI * 2);
         ctx.fill();
+        if (c.isToolBox) {
+          ctx.strokeStyle = "#ffffff";
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
       }
     }
+
     // SlimeBots (green)
     ctx.fillStyle = "#4ade80";
     for (const bot of entities.bots) {
-      if (!bot.popped) ctx.fillRect(bot.x * scale - 2, bot.z * scale - 2, 4, 4);
+      if (!bot.popped) {
+        ctx.fillRect(bot.x * scale - starSz / 2, bot.z * scale - starSz / 2, starSz, starSz);
+      }
     }
+
     // Player arrow
     ctx.save();
     ctx.translate(player.x * scale, player.z * scale);
     ctx.rotate(player.yaw);
     ctx.fillStyle = "#38bdf8";
+    ctx.strokeStyle = "#0f172a";
+    ctx.lineWidth = 1.5;
+    const arrowSz = Math.max(6, Math.round(scale * 1.2));
     ctx.beginPath();
-    ctx.moveTo(0, -6);
-    ctx.lineTo(4, 4);
-    ctx.lineTo(-4, 4);
+    ctx.moveTo(0, -arrowSz);
+    ctx.lineTo(arrowSz * 0.7, arrowSz * 0.7);
+    ctx.lineTo(-arrowSz * 0.7, arrowSz * 0.7);
     ctx.closePath();
     ctx.fill();
+    ctx.stroke();
     ctx.restore();
+  }
+
+  function drawMinimap() {
+    renderMapCanvas(ui.minimap);
   }
 
   function triggerGameOver() {
@@ -1342,6 +1498,7 @@
     ui.hudHp.textContent = Math.ceil(state.hp);
     ui.hudShield.textContent = Math.ceil(state.shield);
     ui.hudWave.textContent = state.wave;
+    if (ui.hudForge) ui.hudForge.textContent = `${state.quizzesSolved % 5}/5`;
     ui.shopCoins.textContent = state.coins;
     const m = state.mission;
     const mName = m.type === "BOTS" ? "Pop SlimeBots" : m.type === "BUILD" ? "Place/Break Blocks" : "Collect Stars";
@@ -1404,19 +1561,19 @@
     ui.shop.classList.remove("hidden");
   }
 
-  function spawnNewQuizChest() {
+  function spawnNewQuizChest(forceToolBox = false) {
     entities.chests = entities.chests.filter((c) => !c.opened);
     const cx = WORLD_SIZE / 2;
     const cz = WORLD_SIZE / 2;
-    for (let tries = 0; tries < 20; tries++) {
+    for (let tries = 0; tries < 24; tries++) {
       const ang = Math.random() * Math.PI * 2;
-      const dist = 7 + Math.random() * 11;
-      const nx = Math.floor(cx + Math.cos(ang) * dist) + 0.5;
-      const nz = Math.floor(cz + Math.sin(ang) * dist) + 0.5;
+      const dist = 8 + Math.random() * 14;
+      const nx = Math.max(4, Math.min(WORLD_SIZE - 5, Math.floor(cx + Math.cos(ang) * dist) + 0.5));
+      const nz = Math.max(4, Math.min(WORLD_SIZE - 5, Math.floor(cz + Math.sin(ang) * dist) + 0.5));
       if (Math.hypot(nx - player.x, nz - player.z) < 7) continue;
-      let ny = WORLD_HEIGHT - 1;
-      while (ny > 1 && getBlock(Math.floor(nx), ny, Math.floor(nz)) === 0) ny--;
-      entities.chests.push({ x: nx, y: ny + 1.5, z: nz, opened: false });
+      const gy = getGroundY(nx, nz);
+      if (getBlock(Math.floor(nx), Math.floor(gy - 1), Math.floor(nz)) === 7) continue;
+      entities.chests.push({ x: nx, y: gy + 0.5, z: nz, opened: false, isToolBox: forceToolBox });
       return;
     }
   }
@@ -1426,9 +1583,9 @@
     if (document.pointerLockElement) document.exitPointerLock();
     window.VsmartCG.gameplayStop();
 
-    const item = window.VsmartPuzzles.nextPuzzle();
+    const item = window.VsmartPuzzles.nextPuzzle(state.quizLevel, !!chest.isToolBox);
     const puz = item.puzzle;
-    ui.quizCategory.textContent = "Mystery Box Puzzle";
+    ui.quizCategory.textContent = item.isToolForge ? "Tool Forge Box (Repair!)" : `Mystery Box (Lv.${state.quizLevel})`;
     ui.quizRewardBadge.textContent = puz.rewardLabel;
     ui.quizQuestion.textContent = puz.title;
     ui.quizFeedback.classList.add("hidden");
@@ -1457,25 +1614,35 @@
 
         if (ok) {
           window.VsmartPuzzles.renderMain(ui.puzzlePreview, puz, true);
-          const bonus = state.universe === "QUIZ" ? 80 : 60;
+          const bonus = item.isToolForge ? 100 : (state.universe === "QUIZ" ? 80 : 60);
           state.coins += bonus;
           if (puz.rewardType === "SHIELD") {
             state.shield = Math.min(state.maxShield, state.shield + 25);
           }
+          if (item.isToolForge && puz.upgradeId) {
+            state.owned[puz.upgradeId] = true;
+            ui.quizFeedback.textContent = `Forged & Equipped ${puz.rewardLabel}! (+${bonus} Coins)`;
+          } else {
+            ui.quizFeedback.textContent = `Completed! Won ${puz.rewardLabel} (+${bonus} Coins)!`;
+          }
           state.quizLevel += 1;
-          ui.quizFeedback.textContent = `Completed! Won ${puz.rewardLabel} (+${bonus} Coins)!`;
+          state.quizzesSolved += 1;
+          const spawnForgeNext = state.quizzesSolved % 5 === 0;
           ui.quizFeedback.style.color = "#86efac";
           window.VsmartCG.happytime();
           window.VsmartAudio.playStar();
-          spawnNewQuizChest();
+          spawnNewQuizChest(spawnForgeNext);
+          if (spawnForgeNext) {
+            showToast("5 Quizzes Solved! Golden Tool Forge Box spawned on map!");
+          }
           persistSave();
           syncHud();
         } else {
           state.coins = Math.max(0, state.coins - 10);
-          ui.quizFeedback.textContent = "Wrong piece! -10 Coins — Mystery Box moved on the map!";
+          ui.quizFeedback.textContent = "Wrong piece! -10 Coins — Box moved on the map!";
           ui.quizFeedback.style.color = "#fca5a5";
           window.VsmartAudio.playError();
-          spawnNewQuizChest();
+          spawnNewQuizChest(!!chest.isToolBox);
           persistSave();
           syncHud();
         }
@@ -1612,6 +1779,24 @@
       ui.quiz.classList.add("hidden");
       if (state.screen === "PLAY" && !state.paused) window.VsmartCG.gameplayStart();
     };
+    if (ui.minimap && ui.fullmap) {
+      ui.minimap.onclick = (e) => {
+        e.stopPropagation();
+        if (state.screen !== "PLAY") return;
+        state.paused = true;
+        if (document.pointerLockElement) document.exitPointerLock();
+        window.VsmartCG.gameplayStop();
+        renderMapCanvas(ui.fullmapCanvas);
+        ui.fullmap.classList.remove("hidden");
+      };
+    }
+    if (ui.btnCloseFullmap && ui.fullmap) {
+      ui.btnCloseFullmap.onclick = () => {
+        ui.fullmap.classList.add("hidden");
+        state.paused = false;
+        if (state.screen === "PLAY") window.VsmartCG.gameplayStart();
+      };
+    }
 
     document.getElementById("btn-revive-ad").onclick = () => {
       window.VsmartCG.requestRewardedAd(() => {

@@ -68,6 +68,7 @@
         <div class="pill gold">Coins: <strong id="hud-coins">250</strong></div>
         <div class="pill green">HP: <strong id="hud-hp">100</strong> | Shield: <strong id="hud-shield">50</strong></div>
         <div class="pill purple">Wave: <strong id="hud-wave">1</strong></div>
+        <div class="pill gold">Forge: <strong id="hud-forge">0/5</strong></div>
         <div class="pill cyan" id="hud-mission-pill">Mission: <strong id="hud-mission">Loading...</strong></div>
       </div>
       <div class="hud-right">
@@ -82,7 +83,7 @@
       </div>
     </div>
 
-    <canvas id="minimap" class="minimap" width="116" height="116"></canvas>
+    <canvas id="minimap" class="minimap" width="116" height="116" title="Click to Open Full Map"></canvas>
     <div id="crosshair" class="crosshair"></div>
     <div id="interact-prompt" class="interact-prompt hidden">Press [E] or Tap to Open Mystery Box!</div>
     <div id="toast" class="toast hidden"></div>
@@ -147,6 +148,25 @@
       <p class="puzzle-rule">Correct: Win Box Prize • Wrong: -10 Coins &amp; Box Moves!</p>
       <p id="quiz-feedback" class="quiz-feedback hidden"></p>
       <button id="btn-quiz-close" class="action-btn hidden">Continue</button>
+    </div>
+  </div>
+
+  <!-- Full-Screen Jungle World Map Modal -->
+  <div id="fullmap-modal" class="overlay center hidden">
+    <div class="card fullmap-card">
+      <div class="fullmap-header">
+        <h2>Jungle World Map</h2>
+        <button id="btn-close-fullmap" class="close-x-btn" aria-label="Close Map">✕</button>
+      </div>
+      <canvas id="fullmap-canvas" class="fullmap-canvas" width="440" height="440"></canvas>
+      <div class="fullmap-legend">
+        <span class="leg"><i style="background:#38bdf8"></i>You</span>
+        <span class="leg"><i style="background:#c084fc"></i>Quiz Box</span>
+        <span class="leg"><i style="background:#fbbf24"></i>Tool Forge</span>
+        <span class="leg"><i style="background:#fde047"></i>Star</span>
+        <span class="leg"><i style="background:#4ade80"></i>SlimeBot</span>
+        <span class="leg"><i style="background:#0ea5e9"></i>Lake</span>
+      </div>
     </div>
   </div>
 
