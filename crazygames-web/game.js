@@ -27,6 +27,8 @@
     hudShield: document.getElementById("hud-shield"),
     hudWave: document.getElementById("hud-wave"),
     hudForge: document.getElementById("hud-forge"),
+    hudBoostPill: document.getElementById("hud-boost-pill"),
+    hudBoost: document.getElementById("hud-boost"),
     hudMission: document.getElementById("hud-mission"),
     hudFps: document.getElementById("hud-fps"),
     hurtFlash: document.getElementById("hurt-flash"),
@@ -109,6 +111,7 @@
     bestWave: 1,
     combo: 0,
     comboTimer: 0,
+    boostTimer: 0,
     lastDailyDay: 0,
     timeOfDay: "DAY",
     fps: 60,
@@ -128,6 +131,7 @@
     actionTimer: 0,
     actionType: "NONE",
     petX: 26, petY: 12, petZ: 26,
+    camX: 28, camY: 14, camZ: 34,
   };
 
   const entities = {
@@ -144,6 +148,7 @@
     lilies: [],
     animals: [],
     popups: [],
+    fruits: [],
   };
 
   const keys = {};
@@ -243,6 +248,8 @@
     entities.trees = [];
     entities.lilies = [];
     entities.animals = [];
+    entities.popups = [];
+    entities.fruits = [];
 
     const isQuiz = universe === "QUIZ";
     const cx = WORLD_SIZE / 2;
@@ -519,6 +526,43 @@
       entities.stars.push({ x: sx, y: sy, z: sz, collected: false });
     }
 
+    // Ground-snapped Edible Jungle Fruits (Mango, Jungle Apple, Berry Cluster -> Heal + Power Boost)
+    const fruitKinds = ["MANGO", "APPLE", "BERRY"];
+    for (let i = 0; i < 10; i++) {
+      const ang = (i / 10) * Math.PI * 2 + 0.35;
+      const r = 7.5 + (i % 3) * 4.2;
+      const fx = Math.max(4, Math.min(WORLD_SIZE - 5, cx + Math.cos(ang) * r));
+      const fz = Math.max(4, Math.min(WORLD_SIZE - 5, cz + Math.sin(ang) * r));
+      const gy = getGroundY(fx, fz);
+      if (getBlock(Math.floor(fx), Math.floor(gy - 1), Math.floor(fz)) === 7) continue;
+      entities.fruits.push({
+        kind: fruitKinds[i % fruitKinds.length],
+        x: fx, y: gy + 0.45, z: fz,
+        collected: false,
+        respawn: 0,
+        phase: i * 0.9,
+      });
+    }
+
+    // Cozy Explorer Campfire & Sandy Trail Torches
+    if (!isQuiz) {
+      const campX = cx - 9, campZ = cz - 2;
+      const campY = getGroundY(campX, campZ);
+      setBlock(campX, campY, campZ, 8);
+      setBlock(campX - 1, campY, campZ, 9);
+      setBlock(campX + 1, campY, campZ, 9);
+      setBlock(campX, campY, campZ - 1, 9);
+      setBlock(campX, campY, campZ + 1, 9);
+      const torchSpots = [[cx - 5, cz - 1], [cx + 4, cz + 2], [cx - 3, cz + 6]];
+      for (const [tx, tz] of torchSpots) {
+        const ty = getGroundY(tx, tz);
+        if (getBlock(tx, ty - 1, tz) !== 7) {
+          setBlock(tx, ty, tz, 10);
+          setBlock(tx, ty + 1, tz, 8);
+        }
+      }
+    }
+
     // Ground-snapped Quiz Chests (plus Golden Tool Forge Box every 5 solved quizzes)
     const chestCount = 4;
     for (let i = 0; i < chestCount; i++) {
@@ -536,6 +580,9 @@
     player.y = getGroundY(cx + 0.5, cz + 0.5) + 0.2;
     player.z = cz + 0.5;
     player.vx = 0; player.vy = 0; player.vz = 0;
+    player.camX = player.x;
+    player.camY = player.y + 3.0;
+    player.camZ = player.z + 5.2;
     player.petX = player.x - 1.5;
     player.petY = player.y;
     player.petZ = player.z - 1.5;
@@ -557,7 +604,7 @@
     player.squashY = 1.18;
     spawnParticles(player.x, player.y + 0.7, player.z, [0.35, 0.92, 1.0], 10);
     spawnPopup(player.x, player.y + 2.0, player.z, "DASH!", "#67e8f9");
-    window.VsmartAudio.playJump();
+    window.VsmartAudio.playDash();
   }
 
   function spawnBotWave(count) {
@@ -1247,12 +1294,12 @@
       window.VsmartCG.happytime();
       window.VsmartAudio.playStar();
       showToast(`Mission Complete! +${state.mission.reward} Coins`);
-      const nextTypes = ["BOTS", "QUIZ", "BUILD", "STARS"];
+      const nextTypes = ["BOTS", "FRUIT", "QUIZ", "BUILD", "STARS"];
       const nextType = nextTypes[(nextTypes.indexOf(type) + 1) % nextTypes.length];
       state.mission = {
         type: nextType,
         progress: 0,
-        goal: nextType === "BOTS" ? 3 : nextType === "QUIZ" ? 1 : nextType === "BUILD" ? 5 : 2,
+        goal: nextType === "BOTS" ? 3 : nextType === "FRUIT" ? 2 : nextType === "QUIZ" ? 1 : nextType === "BUILD" ? 5 : 2,
         reward: nextType === "QUIZ" ? 80 : 65,
       };
       persistSave();
@@ -1348,7 +1395,7 @@
     if (state.screen !== "PLAY" || state.paused || state.adPaused) return;
 
     const pad = pollGamepad(dt);
-    const baseSpeed = state.owned.boots_speed ? 9.5 : 7.0;
+    const baseSpeed = (state.owned.boots_speed ? 9.5 : 7.0) * (state.boostTimer > 0 ? 1.35 : 1.0);
     const isSprinting = keys["ShiftLeft"] || keys["ShiftRight"] || padSprintHeld;
     const speed = isSprinting ? baseSpeed * 1.4 : baseSpeed;
     let mx = touchInput.moveX + pad.mx;
@@ -1452,6 +1499,11 @@
     player.squashY += (1.0 - player.squashY) * Math.min(1, dt * 12);
     if (player.dashTimer > 0) player.dashTimer = Math.max(0, player.dashTimer - dt);
     if (player.dashCooldown > 0) player.dashCooldown = Math.max(0, player.dashCooldown - dt);
+    if (state.boostTimer > 0) {
+      const prevSec = Math.ceil(state.boostTimer);
+      state.boostTimer = Math.max(0, state.boostTimer - dt);
+      if (Math.ceil(state.boostTimer) !== prevSec) syncHud();
+    }
     if (state.comboTimer > 0) {
       state.comboTimer -= dt;
       if (state.comboTimer <= 0) state.combo = 0;
@@ -1528,6 +1580,30 @@
       }
     }
 
+    // Edible Jungle Fruits (Heal +20 HP, +15 Shield, 10s Power Boost)
+    for (const f of entities.fruits) {
+      if (f.collected) {
+        f.respawn -= dt;
+        if (f.respawn <= 0) f.collected = false;
+        continue;
+      }
+      if (Math.hypot(f.x - player.x, f.y - (player.y + 0.8), f.z - player.z) < 1.7) {
+        f.collected = true;
+        f.respawn = 18.0;
+        state.hp = Math.min(state.maxHp, state.hp + 20);
+        state.shield = Math.min(state.maxShield, state.shield + 15);
+        state.boostTimer = 10.0;
+        player.squashY = 1.16;
+        const pCol = f.kind === "MANGO" ? [1.0, 0.72, 0.12] : f.kind === "APPLE" ? [0.95, 0.25, 0.22] : [0.65, 0.25, 0.92];
+        spawnParticles(f.x, f.y, f.z, pCol, 12);
+        spawnPopup(f.x, f.y + 0.7, f.z, "+20 HP BOOST!", "#34d399");
+        window.VsmartAudio.playEat();
+        showToast(`${f.kind === "MANGO" ? "Jungle Mango" : f.kind === "APPLE" ? "Wild Apple" : "Energy Berries"}! +20 HP & 10s Boost`);
+        advanceMission("FRUIT", 1);
+        syncHud();
+      }
+    }
+
     // Bolts
     for (let i = entities.bolts.length - 1; i >= 0; i--) {
       const b = entities.bolts[i];
@@ -1543,7 +1619,7 @@
         if (bot.popped) continue;
         const hitRad = bot.isBoss ? 1.55 : 1.1;
         if (Math.hypot(bot.x - b.x, bot.y + 0.5 - b.y, bot.z - b.z) < hitRad) {
-          const dmg = state.owned.blaster_mk2 ? 2 : 1;
+          const dmg = (state.owned.blaster_mk2 ? 2 : 1) + (state.boostTimer > 0 ? 1 : 0);
           bot.hp -= dmg;
           bot.hitTimer = 0.18;
           entities.bolts.splice(i, 1);
@@ -1711,7 +1787,13 @@
             break;
           }
         }
-        eye = [center[0] - fx * camDist, center[1] - fy * camDist + (0.8 * (camDist / 5.2)), center[2] - fz * camDist];
+        const targetEyeX = center[0] - fx * camDist;
+        const targetEyeY = center[1] - fy * camDist + (0.8 * (camDist / 5.2));
+        const targetEyeZ = center[2] - fz * camDist;
+        player.camX += (targetEyeX - player.camX) * 0.24;
+        player.camY += (targetEyeY - player.camY) * 0.24;
+        player.camZ += (targetEyeZ - player.camZ) * 0.24;
+        eye = [player.camX, player.camY, player.camZ];
       }
     } else {
       const ang = now * 0.0003;
@@ -1819,8 +1901,9 @@
     // High-Detail Hero Avatar (Explorer Backpack, Neck, Ears, Nose, Spiky Blue Hair, High-Collar Orange Jacket, Gauntlets, Armored Boots)
     if (state.screen === "PLAY" && !state.firstPerson) {
       const limbSwing = player.isMoving ? Math.sin(player.walkPhase) * 0.62 : Math.sin(now * 0.002) * 0.04;
-      const idleBob = player.isMoving ? Math.abs(Math.sin(player.walkPhase)) * 0.06 : Math.sin(now * 0.003) * 0.02;
-      const runLean = player.isMoving ? 0.10 : 0;
+      const sq = player.squashY || 1.0;
+      const idleBob = (player.isMoving ? Math.abs(Math.sin(player.walkPhase)) * 0.06 : Math.sin(now * 0.003) * 0.02) + (sq - 1.0) * 0.25;
+      const runLean = player.isMoving ? 0.12 : 0;
       const actionKick = player.actionTimer > 0 ? Math.sin((player.actionTimer / 0.24) * Math.PI) : 0;
       const px = player.x, py = player.y + idleBob, pz = player.z, yw = player.visualYaw;
 
@@ -1828,83 +1911,98 @@
       const bootLeather = [0.36, 0.25, 0.19];
       const steel = [0.50, 0.48, 0.52];
       const darkSteel = [0.34, 0.33, 0.36];
-      const orangeJacket = [0.92, 0.49, 0.14];
+      const orangeJacket = state.boostTimer > 0 ? [1.0, 0.64, 0.18] : [0.92, 0.49, 0.14];
       const purpleTunic = [0.44, 0.27, 0.56];
       const skin = [0.95, 0.76, 0.61];
       const hairBlue = [0.24, 0.41, 0.64];
       const hairLight = [0.35, 0.55, 0.80];
 
       // Olive Cargo Pants + Armored Shin-Guard Explorer Boots (Cylindrical Limbs)
-      drawCylPart(vp, px, py, pz, yw, -0.14, 0.40, 0, 0.21, 0.38, 0.21, olivePants, limbSwing);
-      drawCylPart(vp, px, py, pz, yw,  0.14, 0.40, 0, 0.21, 0.38, 0.21, olivePants, -limbSwing);
-      drawCylPart(vp, px, py, pz, yw, -0.14, 0.18, 0, 0.23, 0.24, 0.23, steel, limbSwing);
-      drawCylPart(vp, px, py, pz, yw,  0.14, 0.18, 0, 0.23, 0.24, 0.23, steel, -limbSwing);
+      drawCylPart(vp, px, py, pz, yw, -0.14, 0.40 * sq, 0, 0.21, 0.38 * sq, 0.21, olivePants, limbSwing);
+      drawCylPart(vp, px, py, pz, yw,  0.14, 0.40 * sq, 0, 0.21, 0.38 * sq, 0.21, olivePants, -limbSwing);
+      drawCylPart(vp, px, py, pz, yw, -0.14, 0.18 * sq, 0, 0.23, 0.24 * sq, 0.23, steel, limbSwing);
+      drawCylPart(vp, px, py, pz, yw,  0.14, 0.18 * sq, 0, 0.23, 0.24 * sq, 0.23, steel, -limbSwing);
       drawSpherePart(vp, px, py, pz, yw, -0.14, 0.07, -0.04, 0.24, 0.14, 0.32, bootLeather, limbSwing);
       drawSpherePart(vp, px, py, pz, yw,  0.14, 0.07, -0.04, 0.24, 0.14, 0.32, bootLeather, -limbSwing);
       drawCylPart(vp, px, py, pz, yw, -0.14, 0.12, -0.04, 0.25, 0.06, 0.25, state.owned.boots_speed ? [0.15, 0.90, 1.0] : orangeJacket, limbSwing);
       drawCylPart(vp, px, py, pz, yw,  0.14, 0.12, -0.04, 0.25, 0.06, 0.25, state.owned.boots_speed ? [0.15, 0.90, 1.0] : orangeJacket, -limbSwing);
+      if (state.owned.boots_speed && (player.isMoving || !player.onGround)) {
+        const fl = 0.12 + Math.sin(now * 0.03) * 0.04;
+        drawSpherePart(vp, px, py, pz, yw, -0.14, 0.04, 0.14, fl, fl, fl * 1.4, [0.25, 0.95, 1.0]);
+        drawSpherePart(vp, px, py, pz, yw,  0.14, 0.04, 0.14, fl, fl, fl * 1.4, [0.25, 0.95, 1.0]);
+      }
 
       // Belt + Purple Inner Tunic + High-Collar Orange Cropped Jacket + Explorer Backpack
-      drawCylPart(vp, px, py, pz, yw, 0, 0.57, 0, 0.48, 0.08, 0.32, bootLeather, runLean);
-      drawCylPart(vp, px, py, pz, yw, 0, 0.72, 0, 0.44, 0.46, 0.28, purpleTunic, runLean);
-      drawSpherePart(vp, px, py, pz, yw, 0, 0.94, 0.02, 0.56, 0.42, 0.32, orangeJacket, runLean);
-      drawSpherePart(vp, px, py, pz, yw, 0, 0.92, 0.22, 0.36, 0.40, 0.20, [0.42, 0.30, 0.20], runLean);
-      drawSpherePart(vp, px, py, pz, yw, 0, 1.13, 0.22, 0.36, 0.12, 0.20, [0.22, 0.54, 0.32], runLean);
+      drawCylPart(vp, px, py, pz, yw, 0, 0.57 * sq, 0, 0.48, 0.08 * sq, 0.32, bootLeather, runLean);
+      drawCylPart(vp, px, py, pz, yw, 0, 0.72 * sq, 0, 0.44, 0.46 * sq, 0.28, purpleTunic, runLean);
+      drawSpherePart(vp, px, py, pz, yw, 0, 0.94 * sq, 0.02, 0.56, 0.42 * sq, 0.32, orangeJacket, runLean);
+      drawSpherePart(vp, px, py, pz, yw, 0, 0.92 * sq, 0.22, 0.36, 0.40 * sq, 0.20, [0.42, 0.30, 0.20], runLean);
+      drawSpherePart(vp, px, py, pz, yw, 0, 1.13 * sq, 0.22, 0.36, 0.12 * sq, 0.20, [0.22, 0.54, 0.32], runLean);
+      if (state.boostTimer > 0) {
+        const aura = 0.72 + Math.sin(now * 0.015) * 0.08;
+        drawCyl(vp, px, py + 0.05, pz, aura, 0.05, aura, [0.20, 0.95, 0.65]);
+      }
       // Neck & Tall High Collar
-      drawCylPart(vp, px, py, pz, yw, 0, 1.17, 0, 0.18, 0.14, 0.18, skin, runLean);
-      drawCylPart(vp, px, py, pz, yw, 0, 1.15, 0.04, 0.44, 0.14, 0.30, orangeJacket, runLean);
+      drawCylPart(vp, px, py, pz, yw, 0, 1.17 * sq, 0, 0.18, 0.14 * sq, 0.18, skin, runLean);
+      drawCylPart(vp, px, py, pz, yw, 0, 1.15 * sq, 0.04, 0.44, 0.14 * sq, 0.30, orangeJacket, runLean);
 
       // Cylindrical Arms + Heavy Metallic Gauntlets + Rounded Hands
-      drawCylPart(vp, px, py, pz, yw, -0.36, 0.98, 0, 0.18, 0.26, 0.18, orangeJacket, -limbSwing);
-      drawCylPart(vp, px, py, pz, yw, -0.38, 0.74, 0, 0.24, 0.26, 0.24, steel, -limbSwing);
-      drawCylPart(vp, px, py, pz, yw, -0.38, 0.80, 0, 0.26, 0.06, 0.26, darkSteel, -limbSwing);
-      drawSpherePart(vp, px, py, pz, yw, -0.38, 0.58, 0, 0.22, 0.16, 0.22, [0.48, 0.32, 0.22], -limbSwing);
+      drawCylPart(vp, px, py, pz, yw, -0.36, 0.98 * sq, 0, 0.18, 0.26 * sq, 0.18, orangeJacket, -limbSwing);
+      drawCylPart(vp, px, py, pz, yw, -0.38, 0.74 * sq, 0, 0.24, 0.26 * sq, 0.24, steel, -limbSwing);
+      drawCylPart(vp, px, py, pz, yw, -0.38, 0.80 * sq, 0, 0.26, 0.06, 0.26, darkSteel, -limbSwing);
+      drawSpherePart(vp, px, py, pz, yw, -0.38, 0.58 * sq, 0, 0.22, 0.16, 0.22, [0.48, 0.32, 0.22], -limbSwing);
 
       const actionOffset = player.actionType === "SHOOT" ? actionKick * 0.45 : (player.actionType === "SWING" ? -actionKick * 0.95 : 0);
       const rightArmPitch = (state.buildMode ? -0.45 : -0.75 + limbSwing * 0.35) + actionOffset;
-      drawCylPart(vp, px, py, pz, yw,  0.36, 0.98, -0.02, 0.18, 0.26, 0.18, orangeJacket, rightArmPitch);
-      drawCylPart(vp, px, py, pz, yw,  0.38, 0.78, -0.10, 0.24, 0.26, 0.24, steel, rightArmPitch);
-      drawCylPart(vp, px, py, pz, yw,  0.38, 0.83, -0.10, 0.26, 0.06, 0.26, darkSteel, rightArmPitch);
+      drawCylPart(vp, px, py, pz, yw,  0.36, 0.98 * sq, -0.02, 0.18, 0.26 * sq, 0.18, orangeJacket, rightArmPitch);
+      drawCylPart(vp, px, py, pz, yw,  0.38, 0.78 * sq, -0.10, 0.24, 0.26 * sq, 0.24, steel, rightArmPitch);
+      drawCylPart(vp, px, py, pz, yw,  0.38, 0.83 * sq, -0.10, 0.26, 0.06, 0.26, darkSteel, rightArmPitch);
 
       // Held Sci-Fi Blaster (Play) or Selected Block (Build)
       if (state.buildMode) {
         const bCol = BLOCKS[state.selectedSlot]?.color || [0.8, 0.8, 0.8];
-        drawPart(vp, px, py, pz, yw, 0.38, 0.70 + actionKick * 0.12, -0.36, 0.20, 0.20, 0.20, bCol, actionOffset);
+        drawPart(vp, px, py, pz, yw, 0.38, 0.70 * sq + actionKick * 0.12, -0.36, 0.20, 0.20, 0.20, bCol, actionOffset);
       } else {
         const blCol = state.owned.blaster_mk2 ? [1.0, 0.72, 0.15] : [0.22, 0.88, 1.0];
         const recoilZ = player.actionType === "SHOOT" ? actionKick * 0.08 : 0;
-        drawCylPart(vp, px, py, pz, yw, 0.38, 0.74, -0.34 + recoilZ, 0.11, 0.36, 0.11, [0.20, 0.24, 0.32], Math.PI * 0.5 + actionOffset * 0.5);
-        drawSpherePart(vp, px, py, pz, yw, 0.38, 0.76, -0.50 + recoilZ, 0.11, 0.11, 0.16, blCol, actionOffset * 0.5);
+        if (state.owned.blaster_mk2) {
+          drawCylPart(vp, px, py, pz, yw, 0.34, 0.76 * sq, -0.36 + recoilZ, 0.08, 0.40, 0.08, [0.20, 0.24, 0.32], Math.PI * 0.5 + actionOffset * 0.5);
+          drawCylPart(vp, px, py, pz, yw, 0.42, 0.76 * sq, -0.36 + recoilZ, 0.08, 0.40, 0.08, [0.20, 0.24, 0.32], Math.PI * 0.5 + actionOffset * 0.5);
+          drawSpherePart(vp, px, py, pz, yw, 0.38, 0.76 * sq, -0.54 + recoilZ, 0.15, 0.12, 0.16, blCol, actionOffset * 0.5);
+        } else {
+          drawCylPart(vp, px, py, pz, yw, 0.38, 0.74 * sq, -0.34 + recoilZ, 0.11, 0.36, 0.11, [0.20, 0.24, 0.32], Math.PI * 0.5 + actionOffset * 0.5);
+          drawSpherePart(vp, px, py, pz, yw, 0.38, 0.76 * sq, -0.50 + recoilZ, 0.11, 0.11, 0.16, blCol, actionOffset * 0.5);
+        }
         if (player.actionType === "SHOOT" && actionKick > 0.35) {
-          drawSpherePart(vp, px, py, pz, yw, 0.38, 0.76, -0.64, 0.18, 0.18, 0.18, [1.0, 0.94, 0.45]);
+          drawSpherePart(vp, px, py, pz, yw, 0.38, 0.76 * sq, -0.66, 0.18, 0.18, 0.18, [1.0, 0.94, 0.45]);
         }
       }
 
       // Expressive Rounded Head, Ears, Nose, Eyes & Layered Spiky Blue Hair
-      drawSpherePart(vp, px, py, pz, yw, 0, 1.38, 0, 0.44, 0.46, 0.42, skin);
-      drawSpherePart(vp, px, py, pz, yw, -0.22, 1.38, 0, 0.08, 0.13, 0.08, skin);
-      drawSpherePart(vp, px, py, pz, yw,  0.22, 1.38, 0, 0.08, 0.13, 0.08, skin);
-      drawSpherePart(vp, px, py, pz, yw,  0, 1.33, -0.21, 0.08, 0.06, 0.08, [0.88, 0.66, 0.52]);
-      drawSpherePart(vp, px, py, pz, yw, -0.10, 1.39, -0.19, 0.09, 0.09, 0.04, [1.0, 1.0, 1.0]);
-      drawSpherePart(vp, px, py, pz, yw,  0.10, 1.39, -0.19, 0.09, 0.09, 0.04, [1.0, 1.0, 1.0]);
-      drawSpherePart(vp, px, py, pz, yw, -0.10, 1.39, -0.20, 0.05, 0.06, 0.04, [0.10, 0.12, 0.18]);
-      drawSpherePart(vp, px, py, pz, yw,  0.10, 1.39, -0.20, 0.05, 0.06, 0.04, [0.10, 0.12, 0.18]);
-      drawPart(vp, px, py, pz, yw, -0.10, 1.46, -0.20, 0.11, 0.03, 0.03, [0.14, 0.16, 0.22]);
-      drawPart(vp, px, py, pz, yw,  0.10, 1.46, -0.20, 0.11, 0.03, 0.03, [0.14, 0.16, 0.22]);
-      drawSpherePart(vp, px, py, pz, yw,  0, 1.26, -0.19, 0.10, 0.04, 0.04, [0.76, 0.38, 0.34]);
+      drawSpherePart(vp, px, py, pz, yw, 0, 1.38 * sq, 0, 0.44, 0.46, 0.42, skin);
+      drawSpherePart(vp, px, py, pz, yw, -0.22, 1.38 * sq, 0, 0.08, 0.13, 0.08, skin);
+      drawSpherePart(vp, px, py, pz, yw,  0.22, 1.38 * sq, 0, 0.08, 0.13, 0.08, skin);
+      drawSpherePart(vp, px, py, pz, yw,  0, 1.33 * sq, -0.21, 0.08, 0.06, 0.08, [0.88, 0.66, 0.52]);
+      drawSpherePart(vp, px, py, pz, yw, -0.10, 1.39 * sq, -0.19, 0.09, 0.09, 0.04, [1.0, 1.0, 1.0]);
+      drawSpherePart(vp, px, py, pz, yw,  0.10, 1.39 * sq, -0.19, 0.09, 0.09, 0.04, [1.0, 1.0, 1.0]);
+      drawSpherePart(vp, px, py, pz, yw, -0.10, 1.39 * sq, -0.20, 0.05, 0.06, 0.04, [0.10, 0.12, 0.18]);
+      drawSpherePart(vp, px, py, pz, yw,  0.10, 1.39 * sq, -0.20, 0.05, 0.06, 0.04, [0.10, 0.12, 0.18]);
+      drawPart(vp, px, py, pz, yw, -0.10, 1.46 * sq, -0.20, 0.11, 0.03, 0.03, [0.14, 0.16, 0.22]);
+      drawPart(vp, px, py, pz, yw,  0.10, 1.46 * sq, -0.20, 0.11, 0.03, 0.03, [0.14, 0.16, 0.22]);
+      drawSpherePart(vp, px, py, pz, yw,  0, 1.26 * sq, -0.19, 0.10, 0.04, 0.04, [0.76, 0.38, 0.34]);
 
       // Spiky Blue Hair Crown & Conical Hair Locks
-      drawSpherePart(vp, px, py, pz, yw, 0, 1.54, 0.04, 0.48, 0.26, 0.46, hairBlue);
-      drawSpherePart(vp, px, py, pz, yw, 0, 1.44, 0.16, 0.44, 0.28, 0.18, hairBlue);
-      drawConePart(vp, px, py, pz, yw, -0.12, 1.68, -0.02, 0.18, 0.26, 0.18, hairLight, -0.35);
-      drawConePart(vp, px, py, pz, yw,  0.10, 1.72,  0.02, 0.20, 0.30, 0.20, hairBlue, -0.45);
-      drawConePart(vp, px, py, pz, yw,  0.00, 1.66,  0.16, 0.22, 0.26, 0.22, hairLight, -0.65);
-      drawConePart(vp, px, py, pz, yw, -0.22, 1.56, -0.04, 0.14, 0.20, 0.14, hairBlue, -0.25);
-      drawConePart(vp, px, py, pz, yw,  0.22, 1.56, -0.04, 0.14, 0.20, 0.14, hairBlue, -0.25);
-      drawConePart(vp, px, py, pz, yw, -0.08, 1.53, -0.20, 0.14, 0.14, 0.14, hairLight, 0.45);
+      drawSpherePart(vp, px, py, pz, yw, 0, 1.54 * sq, 0.04, 0.48, 0.26, 0.46, hairBlue);
+      drawSpherePart(vp, px, py, pz, yw, 0, 1.44 * sq, 0.16, 0.44, 0.28, 0.18, hairBlue);
+      drawConePart(vp, px, py, pz, yw, -0.12, 1.68 * sq, -0.02, 0.18, 0.26, 0.18, hairLight, -0.35);
+      drawConePart(vp, px, py, pz, yw,  0.10, 1.72 * sq,  0.02, 0.20, 0.30, 0.20, hairBlue, -0.45);
+      drawConePart(vp, px, py, pz, yw,  0.00, 1.66 * sq,  0.16, 0.22, 0.26, 0.22, hairLight, -0.65);
+      drawConePart(vp, px, py, pz, yw, -0.22, 1.56 * sq, -0.04, 0.14, 0.20, 0.14, hairBlue, -0.25);
+      drawConePart(vp, px, py, pz, yw,  0.22, 1.56 * sq, -0.04, 0.14, 0.20, 0.14, hairBlue, -0.25);
+      drawConePart(vp, px, py, pz, yw, -0.08, 1.53 * sq, -0.20, 0.14, 0.14, 0.14, hairLight, 0.45);
     }
 
-    // Realistic 4-Legged Animated Companion Dog/Fox (Cylindrical Legs, Rounded Body, Snout, Nose, Ears, Tail)
+    // Realistic 4-Legged Animated Companion Dog/Fox (Cylindrical Legs, Rounded Body, Snout, Nose, Ears, Collar Tag, Tail)
     {
       const petCol = state.owned.pet_dragon ? [1.0, 0.78, 0.20] : [0.88, 0.62, 0.32];
       const petAccent = state.owned.pet_dragon ? [1.0, 0.42, 0.18] : [0.42, 0.26, 0.16];
@@ -1918,6 +2016,7 @@
       drawCylPart(vp, ptx, pty, ptz, pyaw,  0.11, 0.10,  0.16, 0.09, 0.22, 0.09, petCol, pLeg);
       drawSpherePart(vp, ptx, pty, ptz, pyaw, 0, 0.24, 0, 0.34, 0.26, 0.50, petCol);
       drawCylPart(vp, ptx, pty, ptz, pyaw, 0, 0.33, -0.20, 0.26, 0.07, 0.18, [0.92, 0.22, 0.28]);
+      drawSpherePart(vp, ptx, pty, ptz, pyaw, 0, 0.27, -0.28, 0.07, 0.07, 0.04, [1.0, 0.86, 0.22]);
       drawSpherePart(vp, ptx, pty, ptz, pyaw, 0, 0.44, -0.25, 0.30, 0.26, 0.28, petCol);
       drawSpherePart(vp, ptx, pty, ptz, pyaw, 0, 0.39, -0.42, 0.16, 0.12, 0.16, [0.96, 0.84, 0.68]);
       drawSpherePart(vp, ptx, pty, ptz, pyaw, 0, 0.42, -0.50, 0.07, 0.06, 0.05, [0.10, 0.10, 0.14]);
@@ -1951,6 +2050,25 @@
         drawBox(vp, c.x, cy + 0.24, c.z + 0.47, 0.22, 0.24, 0.08, [1.0, 0.92, 0.35]);
         drawCyl(vp, c.x, c.y + 8.0, c.z, c.isToolBox ? 0.22 : 0.16, 15.0, c.isToolBox ? 0.22 : 0.16, beamCol);
       }
+    }
+    for (const f of entities.fruits) {
+      if (f.collected) continue;
+      const fBob = Math.sin(now * 0.004 + f.phase) * 0.10;
+      const fy = f.y + fBob;
+      drawCyl(vp, f.x, f.y - 0.42, f.z, 0.42, 0.03, 0.42, [0.10, 0.18, 0.12]);
+      if (f.kind === "MANGO") {
+        drawSphere(vp, f.x, fy, f.z, 0.34, 0.42, 0.30, [1.0, 0.72, 0.10]);
+        drawSphere(vp, f.x + 0.06, fy + 0.12, f.z, 0.22, 0.22, 0.20, [0.98, 0.38, 0.12]);
+      } else if (f.kind === "APPLE") {
+        drawSphere(vp, f.x, fy, f.z, 0.36, 0.34, 0.36, [0.94, 0.18, 0.18]);
+        drawSphere(vp, f.x - 0.07, fy + 0.08, f.z + 0.07, 0.12, 0.12, 0.12, [1.0, 0.55, 0.45]);
+      } else {
+        drawSphere(vp, f.x - 0.10, fy, f.z, 0.22, 0.22, 0.22, [0.58, 0.20, 0.92]);
+        drawSphere(vp, f.x + 0.10, fy, f.z + 0.06, 0.22, 0.22, 0.22, [0.46, 0.18, 0.85]);
+        drawSphere(vp, f.x, fy + 0.14, f.z - 0.04, 0.20, 0.20, 0.20, [0.76, 0.32, 0.98]);
+      }
+      drawCyl(vp, f.x, fy + 0.24, f.z, 0.05, 0.14, 0.05, [0.42, 0.26, 0.12]);
+      drawSpherePart(vp, f.x, fy + 0.28, f.z, f.phase, 0.10, 0, 0, 0.18, 0.05, 0.10, [0.22, 0.82, 0.24], 0.35);
     }
     for (let idxBot = 0; idxBot < entities.bots.length; idxBot++) {
       const bot = entities.bots[idxBot];
@@ -2048,12 +2166,13 @@
         drawCylPart(vp, tr.x, tr.y + 0.45, tr.z, tr.yaw + r * (Math.PI * 0.5), 0, 0, -0.45, 0.36, 0.85, 0.36, [0.52, 0.34, 0.18], 0.52);
       }
       const topY = tr.y + th;
-      drawSpherePart(vp, tr.x, topY + 0.85, tr.z, tr.yaw, 0, 0, 0, 2.8, 1.8, 2.8, [0.16, 0.62, 0.18]);
+      drawSpherePart(vp, tr.x, topY + 0.85, tr.z, tr.yaw, 0, 0, 0, 2.8, 1.8, 2.8, [0.14, 0.58, 0.16]);
       drawSpherePart(vp, tr.x, topY + 1.65, tr.z, tr.yaw + 0.65, 0, 0, 0, 2.0, 1.4, 2.0, [0.28, 0.78, 0.22]);
+      drawSpherePart(vp, tr.x, topY + 2.15, tr.z, tr.yaw + 1.1, 0.35, 0, -0.25, 1.35, 0.95, 1.35, [0.42, 0.88, 0.28]);
       for (let b = 0; b < 4; b++) {
         const byaw = tr.yaw + b * (Math.PI * 0.5) + 0.35;
         drawCylPart(vp, tr.x, topY - 0.3, tr.z, byaw, 0, 0, -0.85, 0.28, 1.5, 0.28, [0.54, 0.36, 0.19], -0.95);
-        drawSpherePart(vp, tr.x, topY + 0.35, tr.z, byaw, 0, 0, -1.65, 2.1, 1.45, 2.1, b % 2 === 0 ? [0.22, 0.70, 0.20] : [0.32, 0.80, 0.22]);
+        drawSpherePart(vp, tr.x, topY + 0.35, tr.z, byaw, 0, 0, -1.65, 2.1, 1.45, 2.1, b % 2 === 0 ? [0.20, 0.68, 0.18] : [0.32, 0.80, 0.22]);
         drawSpherePart(vp, tr.x, topY + 0.85, tr.z, byaw + 0.3, 0, 0, -1.25, 1.55, 1.15, 1.55, [0.38, 0.86, 0.26]);
         if ((b + tr.seed) % 2 === 0) {
           drawCylPart(vp, tr.x, topY - 0.9, tr.z, byaw, 0, 0, -2.0, 0.10, 1.7, 0.10, [0.20, 0.66, 0.20], tSway);
@@ -2068,12 +2187,27 @@
         drawSphere(vp, li.x, li.y + lbob + 0.12, li.z, 0.26, 0.20, 0.26, [1.0, 0.56, 0.72]);
       }
     }
-    // Pulsing Warm Lantern Glow Halos & Animated Waterfall (Explorer House & Lakeside Dock)
+    // Pulsing Warm Lantern Glow Halos, Campfire Flames, Lake Sparkles & Animated Waterfall
     if (state.universe !== "QUIZ") {
       const gPulse = 0.36 + 0.08 * Math.sin(now * 0.007);
       const cx = WORLD_SIZE / 2, cz = WORLD_SIZE / 2;
       drawSphere(vp, cx + 7.5, 7.6, cz - 0.5, gPulse, gPulse, gPulse, [1.0, 0.86, 0.32]);
       drawSphere(vp, cx - 6.5, 10.6, cz - 4.5, gPulse, gPulse, gPulse, [1.0, 0.86, 0.32]);
+
+      // Cozy Explorer Campfire Flame & Embers
+      const campY = getGroundY(cx - 9, cz - 2);
+      const fPulse = 0.26 + 0.08 * Math.sin(now * 0.018);
+      drawCone(vp, cx - 9 + 0.5, campY + 0.35, cz - 2 + 0.5, fPulse * 1.4, 0.65 + fPulse, fPulse * 1.4, [1.0, 0.48, 0.10]);
+      drawCone(vp, cx - 9 + 0.5, campY + 0.30, cz - 2 + 0.5, fPulse * 0.8, 0.42 + fPulse, fPulse * 0.8, [1.0, 0.88, 0.28]);
+
+      // Sunlit Lake Surface Sparkles
+      for (let sp = 0; sp < 5; sp++) {
+        const spA = now * 0.0012 + sp * 1.25;
+        const sx = (cx + 9) + Math.cos(spA) * (1.2 + (sp % 3) * 0.9);
+        const sz = (cz - 1) + Math.sin(spA * 1.3) * (1.2 + (sp % 2) * 1.1);
+        const sw = 0.10 + 0.08 * Math.sin(now * 0.008 + sp);
+        drawSphere(vp, sx, 6.02, sz, sw, 0.04, sw, [0.88, 0.98, 1.0]);
+      }
 
       // Animated Cascading Waterfall into the Lake
       const wfX = cx + 12.6, wfZ = cz - 0.5;
@@ -2086,23 +2220,31 @@
       const foam = 0.75 + 0.25 * Math.sin(now * 0.01);
       drawCyl(vp, wfX - 0.45, 6.02, wfZ, foam, 0.14, foam * 1.4, [0.92, 0.98, 1.0]);
     }
-    // Wild Jungle Animals (Smooth 3D Deer, Tropical Parrots & Butterflies)
+    // Wild Jungle Animals (Smooth 3D Deer with Antlers & Hooves, Tropical Parrots & Butterflies)
     for (const an of entities.animals) {
       if (an.kind === "DEER") {
         const leg = Math.sin(an.phase * 4.5) * 0.40;
         const x = an.x, y = an.y, z = an.z, yw = an.yaw;
-        const dCol = [0.78, 0.52, 0.28], dBelly = [0.94, 0.86, 0.72];
+        const dCol = [0.78, 0.52, 0.28], dBelly = [0.94, 0.86, 0.72], dHoof = [0.20, 0.14, 0.10], dAntler = [0.86, 0.78, 0.62];
         drawCyl(vp, x, y + 0.02, z, 0.78, 0.03, 0.78, [0.14, 0.22, 0.12]);
         drawCylPart(vp, x, y, z, yw, -0.14, 0.28, -0.26, 0.08, 0.56, 0.08, dCol, leg);
         drawCylPart(vp, x, y, z, yw,  0.14, 0.28, -0.26, 0.08, 0.56, 0.08, dCol, -leg);
         drawCylPart(vp, x, y, z, yw, -0.14, 0.28,  0.26, 0.08, 0.56, 0.08, dCol, -leg);
         drawCylPart(vp, x, y, z, yw,  0.14, 0.28,  0.26, 0.08, 0.56, 0.08, dCol, leg);
+        drawCylPart(vp, x, y, z, yw, -0.14, 0.05, -0.26, 0.09, 0.10, 0.09, dHoof, leg);
+        drawCylPart(vp, x, y, z, yw,  0.14, 0.05, -0.26, 0.09, 0.10, 0.09, dHoof, -leg);
+        drawCylPart(vp, x, y, z, yw, -0.14, 0.05,  0.26, 0.09, 0.10, 0.09, dHoof, -leg);
+        drawCylPart(vp, x, y, z, yw,  0.14, 0.05,  0.26, 0.09, 0.10, 0.09, dHoof, leg);
         drawSpherePart(vp, x, y, z, yw, 0, 0.62, 0, 0.38, 0.34, 0.78, dCol);
         drawSpherePart(vp, x, y, z, yw, 0, 0.52, 0, 0.32, 0.14, 0.68, dBelly);
         drawCylPart(vp, x, y, z, yw, 0, 0.92, -0.34, 0.15, 0.42, 0.15, dCol, 0.25);
         drawSpherePart(vp, x, y, z, yw, 0, 1.12, -0.44, 0.22, 0.20, 0.34, dCol);
         drawSpherePart(vp, x, y, z, yw, -0.12, 1.24, -0.38, 0.07, 0.15, 0.06, dCol, -0.3);
         drawSpherePart(vp, x, y, z, yw,  0.12, 1.24, -0.38, 0.07, 0.15, 0.06, dCol, -0.3);
+        drawCylPart(vp, x, y, z, yw, -0.09, 1.36, -0.42, 0.04, 0.28, 0.04, dAntler, -0.25);
+        drawCylPart(vp, x, y, z, yw,  0.09, 1.36, -0.42, 0.04, 0.28, 0.04, dAntler, -0.25);
+        drawCylPart(vp, x, y, z, yw, -0.14, 1.42, -0.45, 0.03, 0.16, 0.03, dAntler, 0.45);
+        drawCylPart(vp, x, y, z, yw,  0.14, 1.42, -0.45, 0.03, 0.16, 0.03, dAntler, 0.45);
         drawCylPart(vp, x, y, z, yw, 0, 0.72, 0.40, 0.09, 0.16, 0.09, dBelly, 0.4);
       } else if (an.kind === "PARROT") {
         const flap = Math.sin(now * 0.016 + an.phase) * 0.65;
@@ -2152,6 +2294,41 @@
       ctx.fillStyle = "#38bdf8";
       ctx.fillText(`COMBO x${Math.min(4, state.combo)}!`, w / 2, 72);
       ctx.restore();
+    }
+
+    // 3D-Projected Health Bars above damaged/Boss SlimeBots & Hero
+    const drawHpBar = (wx, wy, wz, ratio, bw, col, label) => {
+      const cx = vp[0] * wx + vp[4] * wy + vp[8] * wz + vp[12];
+      const cy = vp[1] * wx + vp[5] * wy + vp[9] * wz + vp[13];
+      const cw = vp[3] * wx + vp[7] * wy + vp[11] * wz + vp[15];
+      if (cw <= 0.2 || cw > 42) return;
+      const sx = (cx / cw * 0.5 + 0.5) * w;
+      const sy = (-cy / cw * 0.5 + 0.5) * h;
+      const bh = 6;
+      const clamped = Math.max(0, Math.min(1, ratio));
+      ctx.save();
+      ctx.fillStyle = "rgba(15, 23, 42, 0.82)";
+      ctx.fillRect(sx - bw / 2 - 1, sy - 1, bw + 2, bh + 2);
+      ctx.fillStyle = col;
+      ctx.fillRect(sx - bw / 2, sy, bw * clamped, bh);
+      if (label) {
+        ctx.font = "700 11px system-ui, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillStyle = "#f8fafc";
+        ctx.fillText(label, sx, sy - 4);
+      }
+      ctx.restore();
+    };
+
+    for (const bot of entities.bots) {
+      if (bot.popped) continue;
+      const maxBotHp = bot.maxHp || (bot.isBoss ? 8 : 2);
+      if (bot.isBoss || bot.hp < maxBotHp) {
+        drawHpBar(bot.x, bot.y + (bot.isBoss ? 2.3 : 1.35), bot.z, bot.hp / maxBotHp, bot.isBoss ? 68 : 42, bot.isBoss ? "#c084fc" : "#f43f5e", bot.isBoss ? "BOSS" : "");
+      }
+    }
+    if (!state.firstPerson && (state.hp < state.maxHp || state.boostTimer > 0)) {
+      drawHpBar(player.x, player.y + 2.15, player.z, state.hp / state.maxHp, 50, state.boostTimer > 0 ? "#34d399" : "#22c55e", state.boostTimer > 0 ? `BOOST ${Math.ceil(state.boostTimer)}s` : "");
     }
 
     if (entities.popups.length === 0) return;
@@ -2281,9 +2458,17 @@
     ui.hudShield.textContent = Math.ceil(state.shield);
     ui.hudWave.textContent = state.wave;
     if (ui.hudForge) ui.hudForge.textContent = `${state.quizzesSolved % 5}/5`;
+    if (ui.hudBoostPill && ui.hudBoost) {
+      if (state.boostTimer > 0) {
+        ui.hudBoostPill.classList.remove("hidden");
+        ui.hudBoost.textContent = `${Math.ceil(state.boostTimer)}s`;
+      } else {
+        ui.hudBoostPill.classList.add("hidden");
+      }
+    }
     ui.shopCoins.textContent = state.coins;
     const m = state.mission;
-    const mName = m.type === "BOTS" ? "Pop SlimeBots" : m.type === "QUIZ" ? "Solve Quiz Box" : m.type === "BUILD" ? "Place/Break Blocks" : "Collect Stars";
+    const mName = m.type === "BOTS" ? "Pop SlimeBots" : m.type === "FRUIT" ? "Eat Jungle Fruits" : m.type === "QUIZ" ? "Solve Quiz Box" : m.type === "BUILD" ? "Place/Break Blocks" : "Collect Stars";
     ui.hudMission.textContent = `${mName} (${m.progress}/${m.goal})`;
     ui.btnMode.textContent = `Mode: ${state.buildMode ? "BUILD" : "PLAY"}`;
     ui.btnFly.textContent = `Fly: ${state.flyMode ? "ON" : "OFF"}`;

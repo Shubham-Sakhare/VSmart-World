@@ -61,23 +61,40 @@
       setTimeout(() => this.tone(659, 880, 0.14, "sine", 0.14), 70);
     },
     playError() { this.tone(200, 120, 0.18, "sawtooth", 0.11); },
+    playDash() { this.tone(320, 680, 0.14, "sine", 0.11); },
+    playEat() {
+      this.tone(420, 560, 0.07, "triangle", 0.12);
+      setTimeout(() => this.tone(580, 880, 0.11, "sine", 0.14), 60);
+    },
 
     ambientTimer: null,
     ambientStep: 0,
     startAmbient() {
       if (this.ambientTimer) return;
-      // Upbeat Jungle Adventure pentatonic melody + warm bassline
-      const melody = [523.25, 659.25, 783.99, 659.25, 587.33, 659.25, 783.99, 880.0, 783.99, 659.25, 587.33, 523.25];
-      const bass   = [130.81, 0,      196.00, 0,      146.83, 0,      196.00, 0,     164.81, 0,      146.83, 0];
+      // Richer 16-step Tropical Jungle Marimba + Harmony + Bassline
+      const melody = [
+        523.25, 659.25, 783.99, 659.25, 880.00, 783.99, 659.25, 587.33,
+        523.25, 587.33, 659.25, 783.99, 880.00, 987.77, 783.99, 659.25
+      ];
+      const harmony = [
+        0, 392.00, 0, 523.25, 0, 440.00, 0, 392.00,
+        0, 392.00, 0, 523.25, 0, 493.88, 0, 392.00
+      ];
+      const bass = [
+        130.81, 0, 196.00, 0, 146.83, 0, 196.00, 0,
+        164.81, 0, 196.00, 0, 146.83, 0, 130.81, 0
+      ];
       this.ambientTimer = setInterval(() => {
         if (this.muted || this.adMuted || this.hiddenMuted) return;
         const idx = this.ambientStep % melody.length;
         this.ambientStep++;
         const m = melody[idx];
+        const h = harmony[idx];
         const b = bass[idx];
-        this.tone(m, m * 1.002, 0.24, "triangle", 0.032);
+        this.tone(m, m * 1.003, 0.22, "triangle", 0.030);
+        if (h > 0) this.tone(h, h * 0.998, 0.26, "sine", 0.018);
         if (b > 0) this.tone(b, b * 0.99, 0.32, "sine", 0.042);
-      }, 340);
+      }, 310);
     },
     stopAmbient() {
       if (this.ambientTimer) {
