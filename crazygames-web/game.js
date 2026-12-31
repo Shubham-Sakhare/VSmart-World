@@ -65,6 +65,7 @@
     setQuality: document.getElementById("set-quality"),
     setSens: document.getElementById("set-sens"),
     setZoom: document.getElementById("set-zoom"),
+    setVol: document.getElementById("set-vol"),
     inventoryModal: document.getElementById("inventory-modal"),
     invResources: document.getElementById("inv-resources"),
     craftList: document.getElementById("craft-list"),
@@ -132,6 +133,10 @@
     quality: "MEDIUM",
     camSens: 1.0,
     camZoom: 5.2,
+    volume: 1.0,
+    storyStep: 0,
+    discovered: {},
+    currentZone: "Central Clearing",
     inventory: { wood: 2, stone: 2, berry: 1, iron: 0 },
     fps: 60,
     isTouchDevice: false,
@@ -173,6 +178,8 @@
     fruits: [],
     npc: null,
     vehicles: [],
+    house: null,
+    torches: [],
   };
 
   const keys = {};
@@ -243,6 +250,12 @@
       if (saved.quality) state.quality = saved.quality;
       if (saved.camSens) state.camSens = saved.camSens;
       if (saved.camZoom) state.camZoom = saved.camZoom;
+      if (typeof saved.volume === "number") {
+        state.volume = saved.volume;
+        window.VsmartAudio.setVolume(state.volume);
+      }
+      if (typeof saved.storyStep === "number") state.storyStep = saved.storyStep;
+      if (saved.discovered) state.discovered = saved.discovered;
       if (state.owned.shield_max) {
         state.maxShield = 100;
         state.shield = 100;
@@ -263,6 +276,9 @@
       quality: state.quality,
       camSens: state.camSens,
       camZoom: state.camZoom,
+      volume: state.volume,
+      storyStep: state.storyStep,
+      discovered: state.discovered,
     });
   }
 
@@ -334,6 +350,8 @@
     entities.fruits = [];
     entities.npc = null;
     entities.vehicles = [];
+    entities.house = null;
+    entities.torches = [];
     player.vehicle = null;
 
     const isQuiz = universe === "QUIZ";
@@ -384,63 +402,18 @@
     // Center Compass Marker
     setBlock(cx, getGroundY(cx, cz) - 1, cz, 8);
 
-    // Wooden Jungle Explorer House / Cabin (near clearing)
+    // Wooden Jungle Explorer House / Cabin (smooth 3D mesh on continuous leveled terrain)
     if (!isQuiz) {
       const hx = cx - 9;
       const hz = cz - 8;
       const hy = getGroundY(hx, hz) - 1;
-      // Level surrounding clearing around the house so smooth terrain meets foundation seamlessly
       for (let x = hx - 3; x <= hx + 3; x++) {
         for (let z = hz - 3; z <= hz + 5; z++) {
           for (let y = 0; y <= hy; y++) setBlock(x, y, z, y === hy ? 1 : (y < hy - 1 ? 9 : 10));
-          for (let y = hy + 1; y <= hy + 5; y++) setBlock(x, y, z, 0);
+          for (let y = hy + 1; y <= hy + 7; y++) setBlock(x, y, z, 0);
         }
       }
-      // Leveled stone foundation + wooden deck & porch steps
-      for (let x = hx - 2; x <= hx + 2; x++) {
-        for (let z = hz - 2; z <= hz + 3; z++) {
-          for (let y = 0; y <= hy; y++) setBlock(x, y, z, y < hy - 1 ? 9 : 10);
-          setBlock(x, hy + 1, z, 2);
-        }
-      }
-      // Front porch steps
-      setBlock(hx, hy + 1, hz + 4, 2);
-      setBlock(hx - 1, hy + 1, hz + 4, 2);
-      setBlock(hx + 1, hy + 1, hz + 4, 2);
-      // Timber walls with cream corner pillars, glass windows & doorway facing clearing
-      for (let h = 2; h <= 4; h++) {
-        for (let x = hx - 2; x <= hx + 2; x++) {
-          for (let z = hz - 2; z <= hz + 2; z++) {
-            const onWall = x === hx - 2 || x === hx + 2 || z === hz - 2 || z === hz + 2;
-            if (!onWall) continue;
-            const isDoor = z === hz + 2 && x === hx && (h === 2 || h === 3);
-            if (isDoor) continue;
-            const isCorner = (x === hx - 2 || x === hx + 2) && (z === hz - 2 || z === hz + 2);
-            const isWin = h === 3 && ((x === hx && z === hz - 2) || (z === hz && (x === hx - 2 || x === hx + 2)));
-            setBlock(x, hy + h, z, isWin ? 6 : (isCorner ? 3 : 10));
-          }
-        }
-      }
-      // Porch posts + glowing lantern
-      setBlock(hx - 2, hy + 2, hz + 3, 10);
-      setBlock(hx - 2, hy + 3, hz + 3, 10);
-      setBlock(hx + 2, hy + 2, hz + 3, 10);
-      setBlock(hx + 2, hy + 3, hz + 3, 10);
-      setBlock(hx + 2, hy + 4, hz + 3, 8);
-      // Pitched thatched/leaf roof
-      for (let x = hx - 3; x <= hx + 3; x++) {
-        for (let z = hz - 3; z <= hz + 3; z++) {
-          setBlock(x, hy + 5, z, 11);
-        }
-      }
-      for (let x = hx - 2; x <= hx + 2; x++) {
-        for (let z = hz - 2; z <= hz + 2; z++) {
-          setBlock(x, hy + 6, z, (x === hx || z === hz) ? 2 : 11);
-        }
-      }
-      for (let x = hx - 1; x <= hx + 1; x++) {
-        setBlock(x, hy + 7, hz, 8);
-      }
+      entities.house = { x: hx + 0.5, y: hy + 1.0, z: hz + 0.5 };
 
       // Lakeside Wooden Pier / Dock + Lantern Post
       for (let dx = 4; dx <= 7; dx++) {
@@ -681,8 +654,7 @@
       for (const [tx, tz] of torchSpots) {
         const ty = getGroundY(tx, tz);
         if (getBlock(tx, ty - 1, tz) !== 7) {
-          setBlock(tx, ty, tz, 10);
-          setBlock(tx, ty + 1, tz, 8);
+          entities.torches.push({ x: tx + 0.5, y: ty, z: tz + 0.5 });
         }
       }
     }
@@ -1086,8 +1058,7 @@
       for (let z = 0; z < WORLD_SIZE; z++) {
         for (let x = 0; x < WORLD_SIZE; x++) {
           const isDock = x >= cxW + 4 && x <= cxW + 7 && (z === czW - 1 || z === czW);
-          const isHouse = Math.abs(x - (cxW - 9)) <= 2 && z >= czW - 10 && z <= czW - 4;
-          if (isDock || isHouse) continue;
+          if (isDock) continue;
           let topY = -1;
           for (let y = 11; y >= 3; y--) {
             const b = getBlock(x, y, z);
@@ -1448,6 +1419,7 @@
       } else {
         showToast("Ranger Kai: Bring me 2 Wood to trade for +25 Coins!");
       }
+      advanceStory(0);
       return;
     }
     if (state.buildMode) {
@@ -1462,6 +1434,32 @@
         }
       }
     }
+  }
+
+  const ZONES = [
+    { id: "camp", name: "Explorer Camp", x: WORLD_SIZE / 2 - 8, z: WORLD_SIZE / 2 - 5, r: 7.5 },
+    { id: "lake", name: "Crystal Lake", x: WORLD_SIZE / 2 + 9, z: WORLD_SIZE / 2 - 1, r: 7.0 },
+    { id: "ruins", name: "Ancient Ruins", x: WORLD_SIZE / 2 + 12, z: WORLD_SIZE / 2 + 10, r: 6.5 },
+    { id: "highlands", name: "Palm Highlands", x: WORLD_SIZE / 2 - 12, z: WORLD_SIZE / 2 + 11, r: 7.0 },
+  ];
+
+  const STORY_STEPS = [
+    { title: "Talk to Ranger Kai [E]", reward: 40 },
+    { title: "Craft Item in Backpack [I]", reward: 50 },
+    { title: "Drive Jeep to Ancient Ruins", reward: 60 },
+    { title: "Sail Lake Boat on Crystal Lake", reward: 60 },
+  ];
+
+  function advanceStory(step) {
+    if (state.storyStep !== step || step >= STORY_STEPS.length) return;
+    const reward = STORY_STEPS[step].reward;
+    state.storyStep += 1;
+    state.coins += reward;
+    window.VsmartCG.happytime();
+    window.VsmartAudio.playStar();
+    showToast(`Story Complete! +${reward} Coins`);
+    persistSave();
+    syncHud();
   }
 
   function findNearbyChest() {
@@ -1524,6 +1522,10 @@
     }
     for (const c of entities.chests) {
       if (!c.opened && Math.abs(y - c.y) < 1.4 && Math.hypot(x - c.x, z - c.z) < 0.68) return true;
+    }
+    if (entities.house) {
+      const h = entities.house;
+      if (y < h.y + 4.0 && Math.abs(x - h.x) < 2.35 && Math.abs(z - h.z) < 2.35) return true;
     }
     return false;
   }
@@ -1987,6 +1989,32 @@
       ui.interactPrompt.classList.remove("hidden");
     } else {
       ui.interactPrompt.classList.add("hidden");
+    }
+
+    // Named Location Discovery & Zone Tracking
+    let activeZone = "Central Clearing";
+    for (const z of ZONES) {
+      if (Math.hypot(player.x - z.x, player.z - z.z) <= z.r) {
+        activeZone = z.name;
+        if (!state.discovered[z.id]) {
+          state.discovered[z.id] = true;
+          state.coins += 30;
+          window.VsmartAudio.playStar();
+          showToast(`Discovered: ${z.name}! +30 Coins`);
+          persistSave();
+          syncHud();
+        }
+        if (z.id === "ruins" && player.vehicle?.kind === "JEEP") advanceStory(2);
+        break;
+      }
+    }
+    state.currentZone = activeZone;
+    if (player.vehicle?.kind === "BOAT" && Math.abs(player.vehicle.speed) > 1.0) advanceStory(3);
+
+    // Ambient Rain & Jeep Engine Audio
+    if (state.weather === "RAIN" && Math.random() < dt * 7) window.VsmartAudio.playRainDrop();
+    if (player.vehicle?.kind === "JEEP" && Math.abs(player.vehicle.speed) > 1.0 && Math.random() < dt * 10) {
+      window.VsmartAudio.playEnginePulse();
     }
   }
 
@@ -2591,6 +2619,37 @@
         drawConePart(vp, vx, vy, vz, vyw, 0, 0.22, -1.32, 0.85, 0.65, 0.45, [0.56, 0.36, 0.18], -Math.PI * 0.5);
       }
     }
+    // Smooth 3D Explorer House Cabin (zero voxel seams)
+    if (entities.house) {
+      const h = entities.house;
+      const timber = [0.58, 0.38, 0.22], cream = [0.92, 0.88, 0.74], stone = [0.46, 0.52, 0.50], glass = [0.62, 0.92, 0.98], roof = [0.18, 0.64, 0.24];
+      drawBox(vp, h.x, h.y - 0.15, h.z + 0.4, 5.2, 0.5, 6.2, stone);
+      drawBox(vp, h.x, h.y + 0.12, h.z + 0.45, 4.9, 0.18, 5.9, [0.78, 0.58, 0.34]);
+      drawBox(vp, h.x, h.y + 0.04, h.z + 3.65, 2.6, 0.16, 0.75, [0.78, 0.58, 0.34]);
+      drawBox(vp, h.x, h.y + 1.45, h.z, 4.4, 2.6, 4.4, timber);
+      for (const cxp of [-2.15, 2.15]) {
+        for (const czp of [-2.15, 2.15]) {
+          drawCyl(vp, h.x + cxp, h.y + 1.45, h.z + czp, 0.38, 2.7, 0.38, cream);
+        }
+      }
+      drawBox(vp, h.x, h.y + 1.15, h.z + 2.22, 1.05, 1.9, 0.10, [0.24, 0.15, 0.10]);
+      drawBox(vp, h.x + 2.22, h.y + 1.55, h.z, 0.10, 0.95, 1.15, glass);
+      drawBox(vp, h.x - 2.22, h.y + 1.55, h.z, 0.10, 0.95, 1.15, glass);
+      drawBox(vp, h.x, h.y + 1.55, h.z - 2.22, 1.15, 0.95, 0.10, glass);
+      drawCyl(vp, h.x - 1.9, h.y + 1.45, h.z + 3.1, 0.24, 2.7, 0.24, timber);
+      drawCyl(vp, h.x + 1.9, h.y + 1.45, h.z + 3.1, 0.24, 2.7, 0.24, timber);
+      drawSphere(vp, h.x + 1.9, h.y + 2.45, h.z + 3.1, 0.34, 0.38, 0.34, [1.0, 0.88, 0.32]);
+      drawCone(vp, h.x, h.y + 3.55, h.z + 0.3, 6.8, 1.9, 6.8, roof);
+      drawBox(vp, h.x, h.y + 4.45, h.z + 0.3, 2.4, 0.25, 0.45, [0.96, 0.82, 0.24]);
+    }
+    // Smooth 3D Trail Torches
+    for (const tc of entities.torches) {
+      const fSc = 0.22 + 0.06 * Math.sin(now * 0.016 + tc.x);
+      drawCyl(vp, tc.x, tc.y + 0.65, tc.z, 0.22, 1.3, 0.22, [0.54, 0.35, 0.18]);
+      drawCyl(vp, tc.x, tc.y + 1.32, tc.z, 0.30, 0.14, 0.30, [0.30, 0.32, 0.34]);
+      drawCone(vp, tc.x, tc.y + 1.56, tc.z, fSc * 1.3, 0.48, fSc * 1.3, [1.0, 0.56, 0.12]);
+      drawCone(vp, tc.x, tc.y + 1.52, tc.z, fSc * 0.7, 0.30, fSc * 0.7, [1.0, 0.92, 0.35]);
+    }
     endBoxBatch();
 
     if (state.screen === "PLAY") {
@@ -2635,6 +2694,30 @@
       ctx.save();
       ctx.fillStyle = "rgba(226, 232, 240, 0.12)";
       ctx.fillRect(0, 0, w, h);
+      ctx.restore();
+    }
+
+    // Top-Center Compass & Current Zone Pill
+    {
+      const dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+      const normYaw = ((player.yaw % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+      const dirIdx = Math.round(normYaw / (Math.PI / 4)) % 8;
+      const compassText = `${dirs[dirIdx]}  •  ${state.currentZone || "Central Clearing"}`;
+      const cyPos = w <= 720 ? 132 : 52;
+      ctx.save();
+      ctx.font = "700 12px system-ui, sans-serif";
+      const tw = Math.max(150, ctx.measureText(compassText).width + 26);
+      ctx.fillStyle = "rgba(15, 23, 42, 0.72)";
+      ctx.beginPath();
+      ctx.roundRect(w / 2 - tw / 2, cyPos, tw, 24, 12);
+      ctx.fill();
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.45)";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = "#e0f2fe";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(compassText, w / 2, cyPos + 12);
       ctx.restore();
     }
 
@@ -2822,7 +2905,11 @@
     ui.shopCoins.textContent = state.coins;
     const m = state.mission;
     const mName = m.type === "BOTS" ? "Pop SlimeBots" : m.type === "FRUIT" ? "Eat Jungle Fruits" : m.type === "QUIZ" ? "Solve Quiz Box" : m.type === "BUILD" ? "Place/Break Blocks" : "Collect Stars";
-    ui.hudMission.textContent = `${mName} (${m.progress}/${m.goal})`;
+    if (state.storyStep < STORY_STEPS.length) {
+      ui.hudMission.textContent = `${state.storyStep + 1}/4: ${STORY_STEPS[state.storyStep].title.replace("Ranger ", "").replace(" on Crystal Lake", "")}`;
+    } else {
+      ui.hudMission.textContent = `${mName} (${m.progress}/${m.goal})`;
+    }
     ui.btnMode.textContent = `Mode: ${state.buildMode ? "BUILD" : "PLAY"}`;
     ui.btnFly.textContent = `Fly: ${state.flyMode ? "ON" : "OFF"}`;
     ui.btnTime.textContent = `Time: ${state.timeOfDay}`;
@@ -2913,6 +3000,7 @@
         r.apply();
         window.VsmartAudio.playStar();
         showToast(`Crafted ${r.name}!`);
+        advanceStory(1);
         persistSave();
         syncHud();
         openInventory();
@@ -2928,6 +3016,7 @@
     if (ui.setQuality) ui.setQuality.value = state.quality;
     if (ui.setSens) ui.setSens.value = String(state.camSens);
     if (ui.setZoom) ui.setZoom.value = String(state.camZoom);
+    if (ui.setVol) ui.setVol.value = String(state.volume);
     ui.settingsModal.classList.remove("hidden");
   }
 
@@ -3070,6 +3159,11 @@
     ui.setQuality?.addEventListener("change", (e) => { state.quality = e.target.value; persistSave(); });
     ui.setSens?.addEventListener("input", (e) => { state.camSens = parseFloat(e.target.value) || 1.0; });
     ui.setZoom?.addEventListener("input", (e) => { state.camZoom = parseFloat(e.target.value) || 5.2; });
+    ui.setVol?.addEventListener("input", (e) => {
+      state.volume = parseFloat(e.target.value);
+      if (Number.isNaN(state.volume)) state.volume = 1.0;
+      window.VsmartAudio.setVolume(state.volume);
+    });
 
     ui.btnDailyBonus.onclick = () => {
       const today = Math.floor(Date.now() / 86400000);

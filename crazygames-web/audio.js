@@ -8,6 +8,11 @@
     muted: false,
     adMuted: false,
     hiddenMuted: false,
+    volume: 1.0,
+
+    setVolume(v) {
+      this.volume = Math.max(0, Math.min(1, Number(v) || 0));
+    },
 
     ensureCtx() {
       if (!this.ctx) {
@@ -33,7 +38,7 @@
     },
 
     tone(freq, endFreq, dur, type = "sine", gainVal = 0.14) {
-      if (this.muted || this.adMuted || this.hiddenMuted) return;
+      if (this.muted || this.adMuted || this.hiddenMuted || this.volume <= 0.01) return;
       this.ensureCtx();
       if (!this.ctx) return;
       const now = this.ctx.currentTime;
@@ -42,7 +47,7 @@
       osc.type = type;
       osc.frequency.setValueAtTime(freq, now);
       osc.frequency.exponentialRampToValueAtTime(Math.max(40, endFreq), now + dur);
-      gain.gain.setValueAtTime(gainVal, now);
+      gain.gain.setValueAtTime(gainVal * this.volume, now);
       gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
       osc.connect(gain);
       gain.connect(this.ctx.destination);
@@ -66,6 +71,8 @@
       this.tone(420, 560, 0.07, "triangle", 0.12);
       setTimeout(() => this.tone(580, 880, 0.11, "sine", 0.14), 60);
     },
+    playRainDrop() { this.tone(900 + Math.random() * 500, 450, 0.035, "sine", 0.015); },
+    playEnginePulse() { this.tone(65, 58, 0.09, "sawtooth", 0.025); },
 
     ambientTimer: null,
     ambientStep: 0,

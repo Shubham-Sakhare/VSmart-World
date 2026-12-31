@@ -207,14 +207,14 @@ html, body {
 }
 
 .hud-top .pill {
-  padding: 4px 8px;
+  padding: 3px 7px;
 }
 
 .hud-btn {
   border: 1px solid rgba(255, 255, 255, 0.25);
   background: rgba(15, 23, 42, 0.72);
   color: #fff;
-  padding: 5px 8px;
+  padding: 4px 7px;
   border-radius: 10px;
   font-size: 12px;
   font-weight: 700;
