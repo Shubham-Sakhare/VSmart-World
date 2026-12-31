@@ -134,6 +134,8 @@
     motes: [],
     palms: [],
     rocks: [],
+    trees: [],
+    lilies: [],
   };
 
   const keys = {};
@@ -230,6 +232,8 @@
     entities.motes = [];
     entities.palms = [];
     entities.rocks = [];
+    entities.trees = [];
+    entities.lilies = [];
 
     const isQuiz = universe === "QUIZ";
     const cx = WORLD_SIZE / 2;
@@ -279,9 +283,82 @@
     // Center Compass Marker
     setBlock(cx, getGroundY(cx, cz) - 1, cz, 8);
 
+    // Wooden Jungle Explorer House / Cabin (near clearing)
+    if (!isQuiz) {
+      const hx = cx - 9;
+      const hz = cz - 8;
+      const hy = getGroundY(hx, hz) - 1;
+      // Leveled stone foundation + wooden deck & porch steps
+      for (let x = hx - 2; x <= hx + 2; x++) {
+        for (let z = hz - 2; z <= hz + 3; z++) {
+          for (let y = 0; y <= hy; y++) setBlock(x, y, z, y < hy - 1 ? 9 : 10);
+          setBlock(x, hy + 1, z, z === hz + 3 ? 2 : 2);
+        }
+      }
+      // Front porch steps
+      setBlock(hx, hy + 1, hz + 4, 2);
+      setBlock(hx - 1, hy + 1, hz + 4, 2);
+      setBlock(hx + 1, hy + 1, hz + 4, 2);
+      // Timber walls with cream corner pillars, glass windows & doorway facing clearing
+      for (let h = 2; h <= 4; h++) {
+        for (let x = hx - 2; x <= hx + 2; x++) {
+          for (let z = hz - 2; z <= hz + 2; z++) {
+            const onWall = x === hx - 2 || x === hx + 2 || z === hz - 2 || z === hz + 2;
+            if (!onWall) continue;
+            const isDoor = z === hz + 2 && x === hx && (h === 2 || h === 3);
+            if (isDoor) continue;
+            const isCorner = (x === hx - 2 || x === hx + 2) && (z === hz - 2 || z === hz + 2);
+            const isWin = h === 3 && ((x === hx && z === hz - 2) || (z === hz && (x === hx - 2 || x === hx + 2)));
+            setBlock(x, hy + h, z, isWin ? 6 : (isCorner ? 3 : 10));
+          }
+        }
+      }
+      // Porch posts + glowing lantern
+      setBlock(hx - 2, hy + 2, hz + 3, 10);
+      setBlock(hx - 2, hy + 3, hz + 3, 10);
+      setBlock(hx + 2, hy + 2, hz + 3, 10);
+      setBlock(hx + 2, hy + 3, hz + 3, 10);
+      setBlock(hx + 2, hy + 4, hz + 3, 8);
+      // Pitched thatched/leaf roof
+      for (let x = hx - 3; x <= hx + 3; x++) {
+        for (let z = hz - 3; z <= hz + 3; z++) {
+          setBlock(x, hy + 5, z, 11);
+        }
+      }
+      for (let x = hx - 2; x <= hx + 2; x++) {
+        for (let z = hz - 2; z <= hz + 2; z++) {
+          setBlock(x, hy + 6, z, (x === hx || z === hz) ? 2 : 11);
+        }
+      }
+      for (let x = hx - 1; x <= hx + 1; x++) {
+        setBlock(x, hy + 7, hz, 8);
+      }
+
+      // Lakeside Wooden Pier / Dock + Lantern Post
+      for (let dx = 4; dx <= 7; dx++) {
+        setBlock(cx + dx, 5, cz - 1, 2);
+        setBlock(cx + dx, 5, cz, 2);
+        if (dx === 7) {
+          setBlock(cx + dx, 6, cz - 1, 10);
+          setBlock(cx + dx, 7, cz - 1, 8);
+        }
+      }
+
+      // Floating Lake Lily Pads
+      const lilyOffsets = [[-2, 2], [1, 2.5], [2.5, -1.5], [-1.5, -2.5], [0.5, 0.5], [2, 1.5]];
+      for (let i = 0; i < lilyOffsets.length; i++) {
+        entities.lilies.push({
+          x: lakeCx + lilyOffsets[i][0],
+          y: 5.95,
+          z: lakeCz + lilyOffsets[i][1],
+          hasFlower: i % 2 === 0,
+          phase: i * 1.3,
+        });
+      }
+    }
+
     // Ancient Jungle Stone Ruins (pillars)
     const ruinSpots = [
-      [cx - 10, cz - 8],
       [cx + 12, cz + 10],
       [cx - 12, cz + 11],
     ];
@@ -292,7 +369,7 @@
       setBlock(rx, gy + 2, rz, isQuiz ? 4 : 8);
     }
 
-    // Lush Multi-Layer Tropical Jungle Trees with Root Buttresses & Hanging Vines
+    // Organic 3D Tropical Jungle Trees (trunk collision + sculpted multi-cluster canopies)
     const treeSpots = [
       [12, 12], [18, 10], [36, 11], [44, 14],
       [10, 24], [14, 38], [22, 44], [34, 42],
@@ -303,34 +380,18 @@
       const [tx, tz] = treeSpots[i];
       const ty = getGroundY(tx, tz) - 1;
       if (getBlock(tx, ty, tz) === 7 || ty < 4) continue;
-      const trunkH = 4 + (i % 3);
-      if (i % 2 === 0) {
-        setBlock(tx + 1, ty + 1, tz, 10);
-        setBlock(tx - 1, ty + 1, tz, 10);
-      } else {
-        setBlock(tx, ty + 1, tz + 1, 10);
-        setBlock(tx, ty + 1, tz - 1, 10);
-      }
-      for (let h = 1; h <= trunkH; h++) setBlock(tx, ty + h, tz, 10);
-      const topY = ty + trunkH;
-      for (let lx = -2; lx <= 2; lx++) {
-        for (let lz = -2; lz <= 2; lz++) {
-          if (Math.abs(lx) === 2 && Math.abs(lz) === 2) continue;
-          setBlock(tx + lx, topY + 1, tz + lz, 11);
-          if ((Math.abs(lx) === 2 || Math.abs(lz) === 2) && ((lx + lz + i) % 3 === 0)) {
-            setBlock(tx + lx, topY, tz + lz, 11);
-            if ((lx + i) % 2 === 0) setBlock(tx + lx, topY - 1, tz + lz, 11);
-          }
-        }
-      }
-      for (let lx = -1; lx <= 1; lx++) {
-        for (let lz = -1; lz <= 1; lz++) {
-          setBlock(tx + lx, topY + 2, tz + lz, 11);
-          if (Math.abs(lx) + Math.abs(lz) <= 1) {
-            setBlock(tx + lx, topY + 3, tz + lz, 11);
-          }
-        }
-      }
+      // Solid trunk base for realistic collision
+      setBlock(tx, ty + 1, tz, 10);
+      setBlock(tx, ty + 2, tz, 10);
+      setBlock(tx, ty + 3, tz, 10);
+      entities.trees.push({
+        x: tx + 0.5,
+        y: ty + 1,
+        z: tz + 0.5,
+        height: 4.6 + (i % 3) * 0.9,
+        yaw: i * 1.05,
+        seed: i,
+      });
     }
 
     // Tall Arched 3D Tropical Palm Trees
@@ -1295,17 +1356,20 @@
         drawBox(vp, sx, 30 + (st % 4), sz, tw, tw, tw, [0.95, 0.97, 1.0]);
       }
     }
-    // Distant Misty Blue-Teal Mountain Peaks around the valley horizon
-    const mtnCol = state.timeOfDay === "NIGHT" ? [0.08, 0.14, 0.22] : [0.34, 0.66, 0.72];
-    const mtnFarCol = state.timeOfDay === "NIGHT" ? [0.06, 0.10, 0.18] : [0.46, 0.76, 0.82];
+    // Distant Misty Blue-Teal Tapered Mountain Peaks around the valley horizon
+    const mtnCol = state.timeOfDay === "NIGHT" ? [0.08, 0.14, 0.22] : [0.30, 0.62, 0.68];
+    const mtnMidCol = state.timeOfDay === "NIGHT" ? [0.07, 0.12, 0.20] : [0.40, 0.72, 0.78];
+    const mtnFarCol = state.timeOfDay === "NIGHT" ? [0.06, 0.10, 0.18] : [0.56, 0.84, 0.88];
     for (let m = 0; m < 16; m++) {
       const ang = (m / 16) * Math.PI * 2;
-      const dist = 54 + (m % 2) * 8;
+      const dist = 58 + (m % 2) * 8;
       const mx = WORLD_SIZE / 2 + Math.cos(ang) * dist;
       const mz = WORLD_SIZE / 2 + Math.sin(ang) * dist;
-      const mh = 18 + (m % 3) * 7;
-      drawBox(vp, mx, mh * 0.45, mz, 16, mh, 16, m % 2 === 0 ? mtnCol : mtnFarCol);
-      drawBox(vp, mx, mh * 0.95, mz, 9, 6, 9, mtnFarCol);
+      const mh = 18 + (m % 3) * 6;
+      drawPart(vp, mx, mh * 0.22, mz, ang, 0, 0, 0, 22, mh * 0.45, 22, mtnCol);
+      drawPart(vp, mx, mh * 0.56, mz, ang + 0.4, 0, 0, 0, 15, mh * 0.34, 15, mtnMidCol);
+      drawPart(vp, mx, mh * 0.82, mz, ang + 0.8, 0, 0, 0, 9, mh * 0.26, 9, mtnFarCol);
+      drawPart(vp, mx, mh * 1.00, mz, ang, 0, 0, 0, 4.5, mh * 0.16, 4.5, [0.76, 0.94, 0.96]);
     }
     // Fluffy Multi-Puff Clouds
     const cloudCol = state.timeOfDay === "NIGHT" ? [0.22, 0.28, 0.42] : [0.98, 0.99, 1.0];
@@ -1479,11 +1543,14 @@
     }
     for (const c of entities.chests) {
       if (!c.opened) {
-        const bodyCol = c.isToolBox ? [1.00, 0.78, 0.15] : [0.58, 0.36, 0.98];
-        const trimCol = c.isToolBox ? [0.25, 0.92, 1.00] : [1.00, 0.82, 0.20];
+        const bodyCol = c.isToolBox ? [0.96, 0.72, 0.14] : [0.54, 0.34, 0.94];
+        const trimCol = c.isToolBox ? [0.22, 0.92, 1.00] : [1.00, 0.82, 0.22];
         const beamCol = c.isToolBox ? [1.00, 0.85, 0.20] : [0.68, 0.45, 1.00];
-        drawBox(vp, c.x, c.y + bob * 0.25, c.z, 0.88, 0.78, 0.88, bodyCol);
-        drawBox(vp, c.x, c.y + bob * 0.25 + 0.42, c.z, 0.92, 0.12, 0.92, trimCol);
+        const cy = c.y + bob * 0.25;
+        drawBox(vp, c.x, cy, c.z, 0.90, 0.74, 0.90, bodyCol);
+        drawBox(vp, c.x, cy + 0.40, c.z, 0.96, 0.16, 0.96, trimCol);
+        drawBox(vp, c.x, cy + 0.10, c.z, 0.96, 0.10, 0.96, trimCol);
+        drawBox(vp, c.x, cy + 0.24, c.z + 0.47, 0.22, 0.24, 0.08, [1.0, 0.92, 0.35]);
         // Tall glowing sky beacon so Mystery & Tool Forge Boxes are easy to spot on the map
         drawBox(vp, c.x, c.y + 8.0, c.z, c.isToolBox ? 0.22 : 0.16, 15.0, c.isToolBox ? 0.22 : 0.16, beamCol);
       }
@@ -1492,9 +1559,16 @@
       const bot = entities.bots[idxBot];
       if (!bot.popped) {
         const hop = Math.abs(Math.sin(now * 0.005 + idxBot)) * 0.35;
-        drawBox(vp, bot.x, bot.y - 0.35, bot.z, 0.72, 0.04, 0.72, [0.08, 0.12, 0.18]);
-        drawBox(vp, bot.x, bot.y + hop, bot.z, 0.82, 0.74, 0.82, [0.2, 0.88, 0.38]);
-        drawBox(vp, bot.x, bot.y + hop + 0.45, bot.z, 0.50, 0.22, 0.50, [0.12, 0.68, 0.28]);
+        const botYaw = Math.atan2(player.x - bot.x, player.z - bot.z);
+        drawBox(vp, bot.x, bot.y - 0.35, bot.z, 0.76, 0.04, 0.76, [0.08, 0.12, 0.18]);
+        drawPart(vp, bot.x, bot.y + hop, bot.z, botYaw, 0, 0, 0, 0.84, 0.72, 0.84, [0.18, 0.84, 0.36]);
+        drawPart(vp, bot.x, bot.y + hop, bot.z, botYaw, 0, 0.40, 0, 0.54, 0.20, 0.54, [0.28, 0.94, 0.48]);
+        // Expressive eyes + leaf sprout
+        drawPart(vp, bot.x, bot.y + hop, bot.z, botYaw, -0.18, 0.12, 0.43, 0.14, 0.16, 0.06, [0.08, 0.10, 0.14]);
+        drawPart(vp, bot.x, bot.y + hop, bot.z, botYaw,  0.18, 0.12, 0.43, 0.14, 0.16, 0.06, [0.08, 0.10, 0.14]);
+        drawPart(vp, bot.x, bot.y + hop, bot.z, botYaw, -0.16, 0.16, 0.45, 0.05, 0.05, 0.04, [1.0, 1.0, 1.0]);
+        drawPart(vp, bot.x, bot.y + hop, bot.z, botYaw,  0.20, 0.16, 0.45, 0.05, 0.05, 0.04, [1.0, 1.0, 1.0]);
+        drawPart(vp, bot.x, bot.y + hop, bot.z, botYaw, 0, 0.56, 0, 0.08, 0.18, 0.08, [0.34, 0.88, 0.24]);
       }
     }
     for (const b of entities.bolts) {
@@ -1555,6 +1629,36 @@
     // Natural 3D Rocks & Pebbles
     for (const rk of entities.rocks) {
       drawBox(vp, rk.x, rk.y + rk.sy * 0.4, rk.z, rk.sx, rk.sy, rk.sz, [0.44, 0.48, 0.46]);
+    }
+    // Organic Multi-Cluster 3D Jungle Trees (tapered trunk, root flares, angled branches & swaying vines)
+    for (const tr of entities.trees) {
+      const th = tr.height;
+      const tSway = Math.sin(now * 0.0016 + tr.seed) * 0.06;
+      // Upper tapered trunk + 4 root flares
+      drawPart(vp, tr.x, tr.y + th * 0.65, tr.z, tr.yaw, 0, 0, 0, 0.72, th * 0.75, 0.72, [0.58, 0.38, 0.20]);
+      for (let r = 0; r < 4; r++) {
+        drawPart(vp, tr.x, tr.y + 0.45, tr.z, tr.yaw + r * (Math.PI * 0.5), 0, 0, -0.58, 0.38, 0.70, 0.65, [0.52, 0.34, 0.18], 0.38);
+      }
+      // 4 angled branches + layered organic foliage clusters + hanging vines
+      const topY = tr.y + th;
+      drawPart(vp, tr.x, topY + 0.85, tr.z, tr.yaw, 0, 0, 0, 2.7, 1.5, 2.7, [0.16, 0.62, 0.18]);
+      drawPart(vp, tr.x, topY + 1.65, tr.z, tr.yaw + 0.5, 0, 0, 0, 1.8, 1.1, 1.8, [0.28, 0.76, 0.22]);
+      for (let b = 0; b < 4; b++) {
+        const byaw = tr.yaw + b * (Math.PI * 0.5) + 0.35;
+        drawPart(vp, tr.x, topY - 0.3, tr.z, byaw, 0, 0, -0.95, 0.28, 0.28, 1.6, [0.54, 0.36, 0.19], -0.45);
+        drawPart(vp, tr.x, topY + 0.35, tr.z, byaw, 0, 0, -1.75, 1.75, 1.15, 1.75, b % 2 === 0 ? [0.22, 0.70, 0.20] : [0.32, 0.80, 0.22]);
+        if ((b + tr.seed) % 2 === 0) {
+          drawPart(vp, tr.x, topY - 0.9, tr.z, byaw, 0, 0, -2.1, 0.14, 1.6, 0.14, [0.20, 0.66, 0.20], tSway);
+        }
+      }
+    }
+    // Floating Lake Lily Pads & Lotus Flowers
+    for (const li of entities.lilies) {
+      const lbob = Math.sin(now * 0.0028 + li.phase) * 0.04;
+      drawBox(vp, li.x, li.y + lbob, li.z, 0.78, 0.07, 0.78, [0.22, 0.72, 0.24]);
+      if (li.hasFlower) {
+        drawBox(vp, li.x, li.y + lbob + 0.12, li.z, 0.24, 0.18, 0.24, [1.0, 0.56, 0.72]);
+      }
     }
     endBoxBatch();
 
