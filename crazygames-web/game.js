@@ -112,7 +112,7 @@
     lastDailyDay: 0,
     timeOfDay: "DAY",
     fps: 60,
-    isTouchDevice: ("ontouchstart" in window) || navigator.maxTouchPoints > 0,
+    isTouchDevice: false,
   };
 
   const player = {
@@ -929,6 +929,7 @@
     }
 
     // World
+    gl.uniformMatrix4fv(uMvp, false, vp);
     gl.bindBuffer(gl.ARRAY_BUFFER, worldVbo);
     gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 36, 0);
     gl.vertexAttribPointer(aCol, 3, gl.FLOAT, false, 36, 12);
@@ -1336,13 +1337,14 @@
       syncHud();
     };
     ui.btnCam.onclick = () => { state.firstPerson = !state.firstPerson; syncHud(); };
-    document.getElementById("btn-fullscreen").onclick = () => {
-      if (!document.fullscreenElement) {
-        document.documentElement.requestFullscreen?.().catch(() => {});
-      } else {
-        document.exitFullscreen?.().catch(() => {});
+
+    document.addEventListener("visibilitychange", () => {
+      const hidden = document.hidden;
+      window.VsmartAudio.setHiddenMuted(hidden);
+      if (hidden && state.screen === "PLAY" && !state.paused) {
+        document.getElementById("btn-pause").click();
       }
-    };
+    });
 
     document.getElementById("btn-pause").onclick = () => {
       state.paused = true;
@@ -1506,6 +1508,8 @@
 
   async function boot() {
     await window.VsmartCG.init();
+    const devType = window.VsmartCG.getDeviceType();
+    state.isTouchDevice = devType === "mobile" || devType === "tablet";
     ui.loadingFill.style.width = "65%";
     loadSave();
     initGL();

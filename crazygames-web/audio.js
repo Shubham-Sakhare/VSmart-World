@@ -7,13 +7,14 @@
     ctx: null,
     muted: false,
     adMuted: false,
+    hiddenMuted: false,
 
     ensureCtx() {
       if (!this.ctx) {
         const AC = global.AudioContext || global.webkitAudioContext;
         if (AC) this.ctx = new AC();
       }
-      if (this.ctx && this.ctx.state === "suspended") {
+      if (this.ctx && (this.ctx.state === "suspended" || this.ctx.state === "interrupted")) {
         this.ctx.resume().catch(() => {});
       }
     },
@@ -22,13 +23,17 @@
       this.adMuted = !!flag;
     },
 
+    setHiddenMuted(flag) {
+      this.hiddenMuted = !!flag;
+    },
+
     toggleMute() {
       this.muted = !this.muted;
       return this.muted;
     },
 
     tone(freq, endFreq, dur, type = "sine", gainVal = 0.14) {
-      if (this.muted || this.adMuted) return;
+      if (this.muted || this.adMuted || this.hiddenMuted) return;
       this.ensureCtx();
       if (!this.ctx) return;
       const now = this.ctx.currentTime;
@@ -63,7 +68,7 @@
       if (this.ambientTimer) return;
       const notes = [261.6, 329.6, 392.0, 523.3, 392.0, 329.6];
       this.ambientTimer = setInterval(() => {
-        if (this.muted || this.adMuted) return;
+        if (this.muted || this.adMuted || this.hiddenMuted) return;
         const f = notes[this.ambientStep % notes.length];
         this.ambientStep++;
         this.tone(f, f * 1.005, 0.45, "sine", 0.025);
@@ -76,6 +81,15 @@
       }
     },
   };
+
+  // iOS WebKit requires AudioContext.resume() inside a direct user gesture
+  const resumeOnGesture = () => {
+    if (AudioSys.ctx && (AudioSys.ctx.state === "suspended" || AudioSys.ctx.state === "interrupted")) {
+      AudioSys.ctx.resume().catch(() => {});
+    }
+  };
+  global.addEventListener("touchend", resumeOnGesture, { passive: true });
+  global.addEventListener("click", resumeOnGesture, { passive: true });
 
   global.VsmartAudio = AudioSys;
 })(window);

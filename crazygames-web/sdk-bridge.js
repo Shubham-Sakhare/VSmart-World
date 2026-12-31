@@ -20,12 +20,24 @@
       try {
         if (global.CrazyGames && global.CrazyGames.SDK) {
           await global.CrazyGames.SDK.init();
-          this.sdkAvailable = true;
-          global.CrazyGames.SDK.game.loadingStart();
+          const env = global.CrazyGames.SDK.environment;
+          this.sdkAvailable = env === "crazygames" || env === "local";
+          if (this.sdkAvailable) {
+            global.CrazyGames.SDK.game.loadingStart();
+          }
         }
       } catch (_) {
         this.sdkAvailable = false;
       }
+    },
+
+    getDeviceType() {
+      try {
+        if (this.sdkAvailable && global.CrazyGames.SDK.user?.systemInfo?.device?.type) {
+          return global.CrazyGames.SDK.user.systemInfo.device.type; // "desktop" | "mobile" | "tablet"
+        }
+      } catch (_) {}
+      return "desktop";
     },
 
     loadingStop() {
