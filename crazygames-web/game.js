@@ -58,6 +58,16 @@
     quizOptions: document.getElementById("quiz-options"),
     quizFeedback: document.getElementById("quiz-feedback"),
     btnQuizClose: document.getElementById("btn-quiz-close"),
+    barHunger: document.getElementById("bar-hunger"),
+    barThirst: document.getElementById("bar-thirst"),
+    barStamina: document.getElementById("bar-stamina"),
+    settingsModal: document.getElementById("settings-modal"),
+    setQuality: document.getElementById("set-quality"),
+    setSens: document.getElementById("set-sens"),
+    setZoom: document.getElementById("set-zoom"),
+    inventoryModal: document.getElementById("inventory-modal"),
+    invResources: document.getElementById("inv-resources"),
+    craftList: document.getElementById("craft-list"),
   };
 
   // Block palette matching Vsmart World (Tropical Jungle Edition)
@@ -114,6 +124,15 @@
     boostTimer: 0,
     lastDailyDay: 0,
     timeOfDay: "DAY",
+    weather: "CLEAR",
+    weatherTimer: 65,
+    hunger: 100,
+    thirst: 100,
+    stamina: 100,
+    quality: "MEDIUM",
+    camSens: 1.0,
+    camZoom: 5.2,
+    inventory: { wood: 2, stone: 2, berry: 1, iron: 0 },
     fps: 60,
     isTouchDevice: false,
   };
@@ -123,6 +142,8 @@
     vx: 0, vy: 0, vz: 0,
     yaw: 0, visualYaw: 0, pitch: 0.25,
     onGround: false,
+    crouching: false,
+    swimming: false,
     walkPhase: 0,
     isMoving: false,
     squashY: 1.0,
@@ -132,6 +153,7 @@
     actionType: "NONE",
     petX: 26, petY: 12, petZ: 26,
     camX: 28, camY: 14, camZ: 34,
+    vehicle: null,
   };
 
   const entities = {
@@ -149,6 +171,8 @@
     animals: [],
     popups: [],
     fruits: [],
+    npc: null,
+    vehicles: [],
   };
 
   const keys = {};
@@ -156,7 +180,55 @@
   let activeQuizChest = null;
   let toastTimer = null;
 
-  // --- Persistence ---
+  // --- Persistence (CrazyGames Cloud + localStorage + IndexedDB World Edits) ---
+  const worldEdits = new Map();
+  let idbSaveTimer = null;
+
+  function openWorldDB() {
+    return new Promise((resolve, reject) => {
+      if (!window.indexedDB) return reject(new Error("No IndexedDB"));
+      const req = indexedDB.open("VsmartWorldDB", 1);
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains("world")) {
+          req.result.createObjectStore("world");
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  function scheduleWorldSaveIDB() {
+    clearTimeout(idbSaveTimer);
+    idbSaveTimer = setTimeout(async () => {
+      try {
+        const db = await openWorldDB();
+        const tx = db.transaction("world", "readwrite");
+        tx.objectStore("world").put(Array.from(worldEdits.entries()), "edits_v1");
+      } catch (_) {}
+    }, 350);
+  }
+
+  async function applySavedWorldEditsIDB() {
+    try {
+      const db = await openWorldDB();
+      const tx = db.transaction("world", "readonly");
+      const req = tx.objectStore("world").get("edits_v1");
+      req.onsuccess = () => {
+        if (Array.isArray(req.result)) {
+          for (const [key, val] of req.result) {
+            const [x, y, z] = key.split(",").map(Number);
+            if (inBounds(x, y, z)) {
+              voxels[idx(x, y, z)] = val;
+              worldEdits.set(key, val);
+            }
+          }
+          if (req.result.length > 0) worldDirty = true;
+        }
+      };
+    } catch (_) {}
+  }
+
   function loadSave() {
     const saved = window.VsmartCG.loadData("save_v1", null);
     if (saved) {
@@ -167,6 +239,10 @@
       state.bestWave = saved.bestWave ?? 1;
       state.lastDailyDay = saved.lastDailyDay ?? 0;
       state.owned = saved.owned ?? {};
+      if (saved.inventory) state.inventory = { wood: 2, stone: 2, berry: 1, iron: 0, ...saved.inventory };
+      if (saved.quality) state.quality = saved.quality;
+      if (saved.camSens) state.camSens = saved.camSens;
+      if (saved.camZoom) state.camZoom = saved.camZoom;
       if (state.owned.shield_max) {
         state.maxShield = 100;
         state.shield = 100;
@@ -183,6 +259,10 @@
       bestWave: state.bestWave,
       lastDailyDay: state.lastDailyDay,
       owned: state.owned,
+      inventory: state.inventory,
+      quality: state.quality,
+      camSens: state.camSens,
+      camZoom: state.camZoom,
     });
   }
 
@@ -215,6 +295,8 @@
     if (recordUndo) {
       undoStack.push({ x, y, z, prev });
       if (undoStack.length > 60) undoStack.shift();
+      worldEdits.set(`${x},${y},${z}`, id);
+      scheduleWorldSaveIDB();
     }
     voxels[i] = id;
     worldDirty = true;
@@ -250,6 +332,9 @@
     entities.animals = [];
     entities.popups = [];
     entities.fruits = [];
+    entities.npc = null;
+    entities.vehicles = [];
+    player.vehicle = null;
 
     const isQuiz = universe === "QUIZ";
     const cx = WORLD_SIZE / 2;
@@ -304,11 +389,18 @@
       const hx = cx - 9;
       const hz = cz - 8;
       const hy = getGroundY(hx, hz) - 1;
+      // Level surrounding clearing around the house so smooth terrain meets foundation seamlessly
+      for (let x = hx - 3; x <= hx + 3; x++) {
+        for (let z = hz - 3; z <= hz + 5; z++) {
+          for (let y = 0; y <= hy; y++) setBlock(x, y, z, y === hy ? 1 : (y < hy - 1 ? 9 : 10));
+          for (let y = hy + 1; y <= hy + 5; y++) setBlock(x, y, z, 0);
+        }
+      }
       // Leveled stone foundation + wooden deck & porch steps
       for (let x = hx - 2; x <= hx + 2; x++) {
         for (let z = hz - 2; z <= hz + 3; z++) {
           for (let y = 0; y <= hy; y++) setBlock(x, y, z, y < hy - 1 ? 9 : 10);
-          setBlock(x, hy + 1, z, z === hz + 3 ? 2 : 2);
+          setBlock(x, hy + 1, z, 2);
         }
       }
       // Front porch steps
@@ -411,6 +503,38 @@
           yaw: i * 1.05, phase: i * 2.3,
         });
       }
+      const rabbitSpots = [[cx - 6, cz + 7], [cx + 4, cz - 9], [cx - 11, cz - 2], [cx + 11, cz + 7]];
+      for (let i = 0; i < rabbitSpots.length; i++) {
+        const [rx0, rz0] = rabbitSpots[i];
+        entities.animals.push({
+          kind: "RABBIT",
+          x: rx0, y: getGroundY(rx0, rz0), z: rz0,
+          homeX: rx0, homeZ: rz0,
+          yaw: i * 1.5, phase: i * 1.1,
+        });
+      }
+      // Survivor NPC: Ranger Kai near Explorer Campfire
+      const npcX = cx - 7.0, npcZ = cz - 2.5;
+      entities.npc = {
+        name: "Ranger Kai",
+        x: npcX, y: getGroundY(npcX, npcZ), z: npcZ,
+        yaw: 0.6,
+        talkCooldown: 0,
+      };
+      // Drivable Vehicles: Jungle Jeep & Lake Boat
+      const jx = cx - 3.5, jz = cz + 4.5;
+      entities.vehicles.push({
+        kind: "JEEP",
+        name: "Jungle Jeep",
+        x: jx, y: getGroundY(jx, jz), z: jz,
+        yaw: 0.4, speed: 0,
+      });
+      entities.vehicles.push({
+        kind: "BOAT",
+        name: "Lake Boat",
+        x: lakeCx - 1.5, y: 5.85, z: lakeCz + 1.5,
+        yaw: -0.5, speed: 0,
+      });
     }
 
     // Ancient Jungle Stone Ruins (pillars)
@@ -773,11 +897,11 @@
         vec3 f = fract(vWorldPos);
         vec3 edgeDist = min(f, 1.0 - f);
         float minEdge = min(edgeDist.x, min(edgeDist.y, edgeDist.z));
-        float bevel = mix(mix(0.94, 1.02, smoothstep(0.0, 0.14, minEdge)), 1.0, uWaterPass);
+        float bevel = mix(mix(0.985, 1.01, smoothstep(0.0, 0.14, minEdge)), 1.0, uWaterPass);
 
         float n1 = hash21(floor(vWorldPos.xz * 2.5) + floor(vWorldPos.y * 2.5) * 1.7);
         float n2 = hash21(floor(vWorldPos.xz * 6.0) + floor(vWorldPos.y * 6.0) * 3.1);
-        float landGrain = 0.92 + 0.08 * n1 + 0.05 * n2;
+        float landGrain = 0.90 + 0.10 * n1 + 0.06 * n2;
         float ripple = sin(vWorldPos.x * 3.4 + uTime * 2.6) * cos(vWorldPos.z * 3.0 - uTime * 2.1);
         float caustic = smoothstep(0.30, 0.95, abs(sin(vWorldPos.x * 2.2 + uTime * 1.6) * cos(vWorldPos.z * 2.2 - uTime * 1.4))) * 0.24 * uWaterPass;
         float waterGrain = 0.92 + 0.14 * ripple;
@@ -1248,6 +1372,19 @@
           const col = BLOCKS[oldId - 1]?.color || [0.8, 0.8, 0.8];
           spawnParticles(hit.hx + 0.5, hit.hy + 0.5, hit.hz + 0.5, col, 10);
           window.VsmartAudio.playBreak();
+          if (oldId === 10 || oldId === 11) {
+            state.inventory.wood = (state.inventory.wood || 0) + 1;
+            spawnPopup(hit.hx + 0.5, hit.hy + 1.1, hit.hz + 0.5, "+1 Wood", "#fbbf24");
+          } else if (oldId === 9 || oldId === 5 || oldId === 2) {
+            state.inventory.stone = (state.inventory.stone || 0) + 1;
+            if (oldId === 9 && Math.random() < 0.28) {
+              state.inventory.iron = (state.inventory.iron || 0) + 1;
+              spawnPopup(hit.hx + 0.5, hit.hy + 1.1, hit.hz + 0.5, "+1 Stone +1 Iron", "#e2e8f0");
+            } else {
+              spawnPopup(hit.hx + 0.5, hit.hy + 1.1, hit.hz + 0.5, "+1 Stone", "#cbd5e1");
+            }
+          }
+          persistSave();
           advanceMission("BUILD", 1);
         }
       }
@@ -1256,12 +1393,61 @@
     }
   }
 
+  function findNearbyVehicle() {
+    for (const v of entities.vehicles) {
+      if (Math.hypot(v.x - player.x, v.z - player.z) < 3.1) return v;
+    }
+    return null;
+  }
+
+  function findNearbyNpc() {
+    const npc = entities.npc;
+    if (!npc) return null;
+    return Math.hypot(npc.x - player.x, npc.z - player.z) < 3.1 ? npc : null;
+  }
+
   function handleSecondaryAction() {
     if (state.screen !== "PLAY" || state.paused || state.adPaused) return;
+    if (player.vehicle) {
+      player.x = player.vehicle.x + 1.4;
+      player.z = player.vehicle.z + 1.4;
+      player.y = getGroundY(player.x, player.z) + 0.2;
+      player.vehicle.speed = 0;
+      showToast(`Exited ${player.vehicle.name}`);
+      player.vehicle = null;
+      return;
+    }
     // Check nearby Quiz Chest first
     const nearChest = findNearbyChest();
     if (nearChest) {
       openQuizModal(nearChest);
+      return;
+    }
+    const nearVeh = findNearbyVehicle();
+    if (nearVeh) {
+      player.vehicle = nearVeh;
+      showToast(`Driving ${nearVeh.name}! WASD to steer, [E] to exit`);
+      window.VsmartAudio.playDash();
+      return;
+    }
+    const nearNpc = findNearbyNpc();
+    if (nearNpc) {
+      if ((state.inventory.wood || 0) >= 2) {
+        state.inventory.wood -= 2;
+        state.coins += 25;
+        spawnPopup(nearNpc.x, nearNpc.y + 2.1, nearNpc.z, "+25 Coins", "#fde047");
+        showToast("Ranger Kai: Thanks for 2 Wood! +25 Coins");
+        window.VsmartAudio.playStar();
+        persistSave();
+        syncHud();
+      } else if (state.hunger < 75 || state.thirst < 75) {
+        state.hunger = Math.min(100, state.hunger + 25);
+        state.thirst = Math.min(100, state.thirst + 25);
+        showToast("Ranger Kai: Here's food & water! Stay safe out there.");
+        window.VsmartAudio.playEat();
+      } else {
+        showToast("Ranger Kai: Bring me 2 Wood to trade for +25 Coins!");
+      }
       return;
     }
     if (state.buildMode) {
@@ -1395,9 +1581,30 @@
     if (state.screen !== "PLAY" || state.paused || state.adPaused) return;
 
     const pad = pollGamepad(dt);
+    const inWater = getBlock(Math.floor(player.x), Math.floor(player.y + 0.35), Math.floor(player.z)) === 7;
+    player.swimming = inWater && !state.flyMode;
+    player.crouching = !player.swimming && !!keys["KeyC"];
+    const wantsSprint = keys["ShiftLeft"] || keys["ShiftRight"] || padSprintHeld;
+    const isSprinting = wantsSprint && state.stamina > 2 && !player.crouching;
     const baseSpeed = (state.owned.boots_speed ? 9.5 : 7.0) * (state.boostTimer > 0 ? 1.35 : 1.0);
-    const isSprinting = keys["ShiftLeft"] || keys["ShiftRight"] || padSprintHeld;
-    const speed = isSprinting ? baseSpeed * 1.4 : baseSpeed;
+    const speed = player.swimming ? baseSpeed * 0.72 : player.crouching ? baseSpeed * 0.58 : (isSprinting ? baseSpeed * 1.4 : baseSpeed);
+
+    // Survival Meters: Stamina, Hunger, Thirst
+    if (isSprinting && player.isMoving) {
+      state.stamina = Math.max(0, state.stamina - dt * 18);
+    } else {
+      state.stamina = Math.min(100, state.stamina + dt * (player.isMoving ? 10 : 18));
+    }
+    state.hunger = Math.max(0, state.hunger - dt * 0.32);
+    state.thirst = player.swimming
+      ? Math.min(100, state.thirst + dt * 26)
+      : Math.max(0, state.thirst - dt * 0.42);
+    if (state.hunger <= 0 || state.thirst <= 0) {
+      state.hp = Math.max(1, state.hp - dt * 1.2);
+    }
+    if (ui.barHunger) ui.barHunger.style.width = `${Math.round(state.hunger)}%`;
+    if (ui.barThirst) ui.barThirst.style.width = `${Math.round(state.thirst)}%`;
+    if (ui.barStamina) ui.barStamina.style.width = `${Math.round(state.stamina)}%`;
     let mx = touchInput.moveX + pad.mx;
     let mz = touchInput.moveZ + pad.mz;
     if (keys["KeyW"] || keys["ArrowUp"]) mz -= 1;
@@ -1406,18 +1613,47 @@
     if (keys["KeyD"] || keys["ArrowRight"]) mx += 1;
 
     const len = Math.hypot(mx, mz);
-    player.isMoving = len > 0.01;
-    let targetVx = 0, targetVz = 0;
-    if (player.isMoving) {
-      mx /= len; mz /= len;
-      const sinY = Math.sin(player.yaw);
-      const cosY = Math.cos(player.yaw);
-      targetVx = (mx * cosY - mz * sinY) * speed;
-      targetVz = (mx * sinY + mz * cosY) * speed;
+    if (player.vehicle) {
+      const v = player.vehicle;
+      const throttle = -mz;
+      const steer = -mx;
+      const maxSpd = v.kind === "JEEP" ? 13.5 : 9.5;
+      v.speed += (throttle * maxSpd - v.speed) * Math.min(1, dt * 4.5);
+      if (Math.abs(v.speed) > 0.3) {
+        v.yaw += steer * 2.1 * dt * (v.speed >= 0 ? 1 : -1);
+      }
+      const vx = Math.sin(v.yaw) * v.speed;
+      const vz = -Math.cos(v.yaw) * v.speed;
+      const nx = Math.max(4, Math.min(WORLD_SIZE - 4, v.x + vx * dt));
+      const nz = Math.max(4, Math.min(WORLD_SIZE - 4, v.z + vz * dt));
+      const gy = getGroundY(nx, nz);
+      const inLake = getBlock(Math.floor(nx), Math.floor(gy - 1), Math.floor(nz)) === 7 || getBlock(Math.floor(nx), 5, Math.floor(nz)) === 7;
+      if ((v.kind === "BOAT" && inLake) || (v.kind === "JEEP" && !inLake)) {
+        v.x = nx;
+        v.z = nz;
+        v.y = v.kind === "BOAT" ? 5.85 : gy;
+      } else {
+        v.speed *= -0.25;
+      }
+      player.x = v.x;
+      player.y = v.y + 0.55;
+      player.z = v.z;
+      player.visualYaw = v.yaw;
+      player.isMoving = Math.abs(v.speed) > 0.5;
+    } else {
+      player.isMoving = len > 0.01;
+      let targetVx = 0, targetVz = 0;
+      if (player.isMoving) {
+        mx /= len; mz /= len;
+        const sinY = Math.sin(player.yaw);
+        const cosY = Math.cos(player.yaw);
+        targetVx = (mx * cosY - mz * sinY) * speed;
+        targetVz = (mx * sinY + mz * cosY) * speed;
+      }
+      const accel = player.onGround ? 14 : 6;
+      player.vx += (targetVx - player.vx) * Math.min(1, dt * accel);
+      player.vz += (targetVz - player.vz) * Math.min(1, dt * accel);
     }
-    const accel = player.onGround ? 14 : 6;
-    player.vx += (targetVx - player.vx) * Math.min(1, dt * accel);
-    player.vz += (targetVz - player.vz) * Math.min(1, dt * accel);
 
     const hSpeed = Math.hypot(player.vx, player.vz);
     if (hSpeed > 0.4) {
@@ -1446,7 +1682,9 @@
       }
     }
 
-    if (state.flyMode) {
+    if (player.vehicle) {
+      player.vy = 0;
+    } else if (state.flyMode) {
       player.vy = 0;
       if (keys["Space"] || padJumpHeld) player.vy = 6.5;
       if (keys["KeyC"]) player.vy = -6.5;
@@ -1504,6 +1742,13 @@
       state.boostTimer = Math.max(0, state.boostTimer - dt);
       if (Math.ceil(state.boostTimer) !== prevSec) syncHud();
     }
+    state.weatherTimer -= dt;
+    if (state.weatherTimer <= 0) {
+      const order = ["CLEAR", "RAIN", "FOGGY"];
+      state.weather = order[(order.indexOf(state.weather) + 1) % order.length];
+      state.weatherTimer = state.weather === "CLEAR" ? 65 : 35;
+      showToast(state.weather === "RAIN" ? "Tropical Rain Started!" : state.weather === "FOGGY" ? "Jungle Mist Rolling In..." : "Skies Cleared!");
+    }
     if (state.comboTimer > 0) {
       state.comboTimer -= dt;
       if (state.comboTimer <= 0) state.combo = 0;
@@ -1525,12 +1770,30 @@
     for (const an of entities.animals) {
       an.phase += dt;
       if (an.kind === "DEER") {
-        const ang = an.phase * 0.45;
-        const nx = an.homeX + Math.cos(ang) * 3.2;
-        const nz = an.homeZ + Math.sin(ang) * 3.2;
+        const pdx = an.x - player.x;
+        const pdz = an.z - player.z;
+        const pdist = Math.hypot(pdx, pdz);
+        if (pdist < 5.5 && pdist > 0.1) {
+          const nx = Math.max(4, Math.min(WORLD_SIZE - 4, an.x + (pdx / pdist) * 4.5 * dt));
+          const nz = Math.max(4, Math.min(WORLD_SIZE - 4, an.z + (pdz / pdist) * 4.5 * dt));
+          an.yaw = Math.atan2(nx - an.x, nz - an.z) + Math.PI;
+          an.x = nx; an.z = nz;
+          an.phase += dt * 1.4;
+        } else {
+          const ang = an.phase * 0.45;
+          const nx = an.homeX + Math.cos(ang) * 3.2;
+          const nz = an.homeZ + Math.sin(ang) * 3.2;
+          an.yaw = Math.atan2(nx - an.x, nz - an.z) + Math.PI;
+          an.x = nx; an.z = nz;
+        }
+        an.y = getGroundY(an.x, an.z);
+      } else if (an.kind === "RABBIT") {
+        const ang = an.phase * 0.9;
+        const nx = an.homeX + Math.cos(ang) * 2.2;
+        const nz = an.homeZ + Math.sin(ang) * 2.2;
         an.yaw = Math.atan2(nx - an.x, nz - an.z) + Math.PI;
         an.x = nx; an.z = nz;
-        an.y = getGroundY(an.x, an.z);
+        an.y = getGroundY(an.x, an.z) + Math.abs(Math.sin(an.phase * 5.0)) * 0.25;
       } else if (an.kind === "PARROT") {
         const ang = an.phase * 0.65;
         const nx = an.homeX + Math.cos(ang) * 11.5;
@@ -1592,6 +1855,9 @@
         f.respawn = 18.0;
         state.hp = Math.min(state.maxHp, state.hp + 20);
         state.shield = Math.min(state.maxShield, state.shield + 15);
+        state.hunger = Math.min(100, state.hunger + 30);
+        state.thirst = Math.min(100, state.thirst + 15);
+        state.inventory.berry = (state.inventory.berry || 0) + 1;
         state.boostTimer = 10.0;
         player.squashY = 1.16;
         const pCol = f.kind === "MANGO" ? [1.0, 0.72, 0.12] : f.kind === "APPLE" ? [0.95, 0.25, 0.22] : [0.65, 0.25, 0.92];
@@ -1704,7 +1970,24 @@
       }
     }
 
-    ui.interactPrompt.classList.toggle("hidden", !findNearbyChest());
+    const nearChest = findNearbyChest();
+    const nearVeh = !player.vehicle && findNearbyVehicle();
+    const nearNpc = !player.vehicle && findNearbyNpc();
+    if (player.vehicle) {
+      ui.interactPrompt.textContent = `Driving ${player.vehicle.name} — Press [E] to Exit`;
+      ui.interactPrompt.classList.remove("hidden");
+    } else if (nearChest) {
+      ui.interactPrompt.textContent = nearChest.isToolBox ? "Press [E] or Tap to Open Tool Forge Box!" : "Press [E] or Tap to Open Mystery Box!";
+      ui.interactPrompt.classList.remove("hidden");
+    } else if (nearVeh) {
+      ui.interactPrompt.textContent = `Press [E] or Tap to ${nearVeh.kind === "BOAT" ? "Sail" : "Drive"} ${nearVeh.name}!`;
+      ui.interactPrompt.classList.remove("hidden");
+    } else if (nearNpc) {
+      ui.interactPrompt.textContent = "Press [E] or Tap to Talk to Ranger Kai!";
+      ui.interactPrompt.classList.remove("hidden");
+    } else {
+      ui.interactPrompt.classList.add("hidden");
+    }
   }
 
   // --- Render ---
@@ -1730,7 +2013,8 @@
     update(dt);
 
     if (!gl || gl.isContextLost()) return;
-    const dpr = state.isTouchDevice ? 1.0 : Math.min(window.devicePixelRatio || 1, 1.25);
+    const maxDpr = state.quality === "HIGH" ? 2.0 : state.quality === "LOW" ? 0.85 : 1.25;
+    const dpr = state.isTouchDevice && state.quality !== "HIGH" ? Math.min(1.0, maxDpr) : Math.min(window.devicePixelRatio || 1, maxDpr);
     const cw = canvas.clientWidth || window.innerWidth;
     const ch = canvas.clientHeight || window.innerHeight;
     const targetW = Math.max(1, Math.floor(cw * dpr));
@@ -1770,17 +2054,19 @@
       const fx = Math.sin(player.yaw) * Math.cos(player.pitch);
       const fy = -Math.sin(player.pitch);
       const fz = -Math.cos(player.yaw) * Math.cos(player.pitch);
+      const crouchOff = player.crouching ? 0.35 : 0;
       if (state.firstPerson) {
         const fpBob = player.isMoving ? Math.sin(player.walkPhase) * 0.04 : 0;
-        eye = [player.x, player.y + 1.45 + fpBob, player.z];
+        eye = [player.x, player.y + 1.45 - crouchOff + fpBob, player.z];
         center = [eye[0] + fx, eye[1] + fy, eye[2] + fz];
       } else {
-        center = [player.x, player.y + 1.2, player.z];
+        center = [player.x, player.y + 1.2 - crouchOff, player.z];
         // 3rd-Person Camera Collision: pull camera forward if terrain blocks line-of-sight
-        let camDist = 5.2;
-        for (let d = 0.6; d <= 5.2; d += 0.35) {
+        const zoomTarget = state.camZoom || 5.2;
+        let camDist = zoomTarget;
+        for (let d = 0.6; d <= zoomTarget; d += 0.35) {
           const tx = center[0] - fx * d;
-          const ty = center[1] - fy * d + (0.8 * (d / 5.2));
+          const ty = center[1] - fy * d + (0.8 * (d / zoomTarget));
           const tz = center[2] - fz * d;
           if (isSolidAt(tx, ty, tz)) {
             camDist = Math.max(0.9, d - 0.35);
@@ -1788,7 +2074,7 @@
           }
         }
         const targetEyeX = center[0] - fx * camDist;
-        const targetEyeY = center[1] - fy * camDist + (0.8 * (camDist / 5.2));
+        const targetEyeY = center[1] - fy * camDist + (0.8 * (camDist / zoomTarget));
         const targetEyeZ = center[2] - fz * camDist;
         player.camX += (targetEyeX - player.camX) * 0.24;
         player.camY += (targetEyeY - player.camY) * 0.24;
@@ -1901,9 +2187,10 @@
     // High-Detail Hero Avatar (Explorer Backpack, Neck, Ears, Nose, Spiky Blue Hair, High-Collar Orange Jacket, Gauntlets, Armored Boots)
     if (state.screen === "PLAY" && !state.firstPerson) {
       const limbSwing = player.isMoving ? Math.sin(player.walkPhase) * 0.62 : Math.sin(now * 0.002) * 0.04;
-      const sq = player.squashY || 1.0;
-      const idleBob = (player.isMoving ? Math.abs(Math.sin(player.walkPhase)) * 0.06 : Math.sin(now * 0.003) * 0.02) + (sq - 1.0) * 0.25;
-      const runLean = player.isMoving ? 0.12 : 0;
+      const sq = (player.squashY || 1.0) * (player.crouching ? 0.72 : 1.0);
+      const swimDip = player.swimming ? -0.38 + Math.sin(now * 0.008) * 0.06 : 0;
+      const idleBob = (player.isMoving ? Math.abs(Math.sin(player.walkPhase)) * 0.06 : Math.sin(now * 0.003) * 0.02) + (sq - 1.0) * 0.25 + swimDip;
+      const runLean = player.swimming ? 0.45 : (player.isMoving ? 0.12 : 0);
       const actionKick = player.actionTimer > 0 ? Math.sin((player.actionTimer / 0.24) * Math.PI) : 0;
       const px = player.x, py = player.y + idleBob, pz = player.z, yw = player.visualYaw;
 
@@ -2257,6 +2544,51 @@
         const bCol = an.phase % 2 > 1 ? [1.0, 0.56, 0.16] : [0.35, 0.90, 1.0];
         drawSpherePart(vp, an.x, an.y, an.z, an.yaw, -0.10, 0, 0, 0.18, 0.03, 0.20, bCol, flap);
         drawSpherePart(vp, an.x, an.y, an.z, an.yaw,  0.10, 0, 0, 0.18, 0.03, 0.20, bCol, -flap);
+      } else if (an.kind === "RABBIT") {
+        const rCol = [0.94, 0.90, 0.84];
+        drawCyl(vp, an.x, an.y + 0.02, an.z, 0.42, 0.03, 0.42, [0.14, 0.22, 0.12]);
+        drawSpherePart(vp, an.x, an.y, an.z, an.yaw, 0, 0.18, 0, 0.26, 0.22, 0.36, rCol);
+        drawSpherePart(vp, an.x, an.y, an.z, an.yaw, 0, 0.30, -0.18, 0.20, 0.18, 0.20, rCol);
+        drawCylPart(vp, an.x, an.y, an.z, an.yaw, -0.06, 0.44, -0.16, 0.05, 0.20, 0.05, [0.96, 0.72, 0.76], -0.2);
+        drawCylPart(vp, an.x, an.y, an.z, an.yaw,  0.06, 0.44, -0.16, 0.05, 0.20, 0.05, [0.96, 0.72, 0.76], -0.2);
+        drawSpherePart(vp, an.x, an.y, an.z, an.yaw, 0, 0.18, 0.20, 0.12, 0.12, 0.12, [1.0, 1.0, 1.0]);
+      }
+    }
+    // Survivor NPC: Ranger Kai
+    if (entities.npc) {
+      const npc = entities.npc;
+      const waveArm = Math.sin(now * 0.005) * 0.35 - 0.6;
+      const nx = npc.x, ny = npc.y, nz = npc.z, nyw = npc.yaw;
+      drawCyl(vp, nx, ny + 0.02, nz, 0.58, 0.03, 0.58, [0.12, 0.18, 0.14]);
+      drawCylPart(vp, nx, ny, nz, nyw, -0.12, 0.32, 0, 0.19, 0.64, 0.19, [0.28, 0.38, 0.24]);
+      drawCylPart(vp, nx, ny, nz, nyw,  0.12, 0.32, 0, 0.19, 0.64, 0.19, [0.28, 0.38, 0.24]);
+      drawSpherePart(vp, nx, ny, nz, nyw, 0, 0.88, 0, 0.48, 0.52, 0.30, [0.22, 0.56, 0.32]);
+      drawCylPart(vp, nx, ny, nz, nyw, -0.34, 0.86, 0, 0.16, 0.42, 0.16, [0.84, 0.66, 0.38]);
+      drawCylPart(vp, nx, ny, nz, nyw,  0.34, 0.96, -0.05, 0.16, 0.42, 0.16, [0.84, 0.66, 0.38], waveArm);
+      drawSpherePart(vp, nx, ny, nz, nyw, 0, 1.34, 0, 0.38, 0.40, 0.36, [0.92, 0.74, 0.58]);
+      drawCylPart(vp, nx, ny, nz, nyw, 0, 1.54, 0, 0.58, 0.07, 0.58, [0.58, 0.42, 0.22]);
+      drawCylPart(vp, nx, ny, nz, nyw, 0, 1.62, 0, 0.36, 0.16, 0.36, [0.58, 0.42, 0.22]);
+    }
+    // Drivable Vehicles: Jungle Jeep & Lake Boat
+    for (const v of entities.vehicles) {
+      if (v.kind === "JEEP") {
+        const vx = v.x, vy = v.y, vz = v.z, vyw = v.yaw;
+        drawCyl(vp, vx, vy + 0.03, vz, 1.7, 0.04, 2.5, [0.10, 0.15, 0.12]);
+        drawPart(vp, vx, vy, vz, vyw, 0, 0.52, 0, 1.35, 0.48, 2.35, [0.22, 0.48, 0.26]);
+        drawPart(vp, vx, vy, vz, vyw, 0, 0.92, 0.18, 1.25, 0.36, 1.20, [0.28, 0.56, 0.32]);
+        drawPart(vp, vx, vy, vz, vyw, 0, 0.94, -0.44, 1.20, 0.34, 0.08, [0.58, 0.88, 0.98]);
+        drawSpherePart(vp, vx, vy, vz, vyw, -0.44, 0.56, -1.18, 0.18, 0.18, 0.10, [1.0, 0.94, 0.55]);
+        drawSpherePart(vp, vx, vy, vz, vyw,  0.44, 0.56, -1.18, 0.18, 0.18, 0.10, [1.0, 0.94, 0.55]);
+        const wCol = [0.14, 0.16, 0.18];
+        drawCylPart(vp, vx, vy, vz, vyw, -0.72, 0.28, -0.78, 0.24, 0.54, 0.54, wCol);
+        drawCylPart(vp, vx, vy, vz, vyw,  0.72, 0.28, -0.78, 0.24, 0.54, 0.54, wCol);
+        drawCylPart(vp, vx, vy, vz, vyw, -0.72, 0.28,  0.78, 0.24, 0.54, 0.54, wCol);
+        drawCylPart(vp, vx, vy, vz, vyw,  0.72, 0.28,  0.78, 0.24, 0.54, 0.54, wCol);
+      } else if (v.kind === "BOAT") {
+        const vx = v.x, vy = v.y + Math.sin(now * 0.004) * 0.05, vz = v.z, vyw = v.yaw;
+        drawPart(vp, vx, vy, vz, vyw, 0, 0.16, 0, 1.15, 0.28, 2.25, [0.56, 0.36, 0.18]);
+        drawPart(vp, vx, vy, vz, vyw, 0, 0.30, 0.10, 0.98, 0.10, 1.60, [0.76, 0.52, 0.28]);
+        drawConePart(vp, vx, vy, vz, vyw, 0, 0.22, -1.32, 0.85, 0.65, 0.45, [0.56, 0.36, 0.18], -Math.PI * 0.5);
       }
     }
     endBoxBatch();
@@ -2284,6 +2616,27 @@
     }
     const ctx = ui.fxCanvas.getContext("2d");
     ctx.clearRect(0, 0, w, h);
+
+    if (state.weather === "RAIN") {
+      ctx.save();
+      ctx.strokeStyle = "rgba(186, 230, 253, 0.36)";
+      ctx.lineWidth = 1.4;
+      const t = performance.now() * 0.001;
+      ctx.beginPath();
+      for (let i = 0; i < 64; i++) {
+        const rx = ((i * 97 + t * 240) % (w + 60)) - 30;
+        const ry = ((i * 151 + t * 680) % (h + 60)) - 30;
+        ctx.moveTo(rx, ry);
+        ctx.lineTo(rx - 7, ry + 20);
+      }
+      ctx.stroke();
+      ctx.restore();
+    } else if (state.weather === "FOGGY") {
+      ctx.save();
+      ctx.fillStyle = "rgba(226, 232, 240, 0.12)";
+      ctx.fillRect(0, 0, w, h);
+      ctx.restore();
+    }
 
     if (state.combo > 1 && state.comboTimer > 0) {
       ctx.save();
@@ -2528,6 +2881,56 @@
     ui.shop.classList.remove("hidden");
   }
 
+  const CRAFT_RECIPES = [
+    { id: "medkit", name: "Jungle Medkit", desc: "+45 HP & +40 Food", req: { berry: 2, wood: 1 }, apply: () => { state.hp = Math.min(state.maxHp, state.hp + 45); state.hunger = Math.min(100, state.hunger + 40); } },
+    { id: "canteen", name: "Fresh Canteen", desc: "+55 Water & +25 Stamina", req: { wood: 1, stone: 1 }, apply: () => { state.thirst = Math.min(100, state.thirst + 55); state.stamina = Math.min(100, state.stamina + 25); } },
+    { id: "armor", name: "Iron Shield Plate", desc: "+35 Shield", req: { stone: 2, iron: 1 }, apply: () => { state.shield = Math.min(state.maxShield, state.shield + 35); } },
+    { id: "bundle", name: "Campfire Supply Pack", desc: "+25 Coins & +10s Boost", req: { wood: 2 }, apply: () => { state.coins += 25; state.boostTimer = 10; } },
+  ];
+
+  function openInventory() {
+    if (!ui.inventoryModal) return;
+    window.VsmartCG.gameplayStop();
+    const inv = state.inventory;
+    ui.invResources.innerHTML =
+      `<span class="pill gold">Wood: <strong>${inv.wood || 0}</strong></span>` +
+      `<span class="pill dark">Stone: <strong>${inv.stone || 0}</strong></span>` +
+      `<span class="pill purple">Berries: <strong>${inv.berry || 0}</strong></span>` +
+      `<span class="pill cyan">Iron: <strong>${inv.iron || 0}</strong></span>`;
+    ui.craftList.innerHTML = "";
+    for (const r of CRAFT_RECIPES) {
+      const canCraft = Object.entries(r.req).every(([k, amt]) => (inv[k] || 0) >= amt);
+      const reqStr = Object.entries(r.req).map(([k, amt]) => `${amt} ${k}`).join(" + ");
+      const row = document.createElement("div");
+      row.className = "shop-item";
+      row.innerHTML = `<div><strong>${r.name}</strong><div style="font-size:12px;color:#cbd5e1">${r.desc} (${reqStr})</div></div>`;
+      const btn = document.createElement("button");
+      btn.className = "action-btn " + (canCraft ? "primary" : "");
+      btn.textContent = canCraft ? "Craft" : "Need Mat";
+      btn.disabled = !canCraft;
+      btn.onclick = () => {
+        for (const [k, amt] of Object.entries(r.req)) inv[k] -= amt;
+        r.apply();
+        window.VsmartAudio.playStar();
+        showToast(`Crafted ${r.name}!`);
+        persistSave();
+        syncHud();
+        openInventory();
+      };
+      row.appendChild(btn);
+      ui.craftList.appendChild(row);
+    }
+    ui.inventoryModal.classList.remove("hidden");
+  }
+
+  function openSettings() {
+    if (!ui.settingsModal) return;
+    if (ui.setQuality) ui.setQuality.value = state.quality;
+    if (ui.setSens) ui.setSens.value = String(state.camSens);
+    if (ui.setZoom) ui.setZoom.value = String(state.camZoom);
+    ui.settingsModal.classList.remove("hidden");
+  }
+
   function spawnNewQuizChest(forceToolBox = false) {
     entities.chests = entities.chests.filter((c) => !c.opened);
     const cx = WORLD_SIZE / 2;
@@ -2626,6 +3029,7 @@
       state.screen = "PLAY";
       state.paused = false;
       generateWorld(universe);
+      applySavedWorldEditsIDB();
       ui.lobby.classList.add("hidden");
       ui.hud.classList.remove("hidden");
       if (state.isTouchDevice || window.innerWidth <= 900) ui.touchControls.classList.remove("hidden");
@@ -2652,6 +3056,20 @@
       ui.shop.classList.add("hidden");
       if (state.screen === "PLAY" && !state.paused) window.VsmartCG.gameplayStart();
     };
+    document.getElementById("btn-hud-inv")?.addEventListener("click", openInventory);
+    document.getElementById("btn-inv-close")?.addEventListener("click", () => {
+      ui.inventoryModal?.classList.add("hidden");
+      if (state.screen === "PLAY" && !state.paused) window.VsmartCG.gameplayStart();
+    });
+    document.getElementById("btn-lobby-settings")?.addEventListener("click", openSettings);
+    document.getElementById("btn-pause-settings")?.addEventListener("click", openSettings);
+    document.getElementById("btn-settings-close")?.addEventListener("click", () => {
+      ui.settingsModal?.classList.add("hidden");
+      persistSave();
+    });
+    ui.setQuality?.addEventListener("change", (e) => { state.quality = e.target.value; persistSave(); });
+    ui.setSens?.addEventListener("input", (e) => { state.camSens = parseFloat(e.target.value) || 1.0; });
+    ui.setZoom?.addEventListener("input", (e) => { state.camZoom = parseFloat(e.target.value) || 5.2; });
 
     ui.btnDailyBonus.onclick = () => {
       const today = Math.floor(Date.now() / 86400000);
@@ -2834,8 +3252,9 @@
     canvas.addEventListener("contextmenu", (e) => e.preventDefault());
     window.addEventListener("mousemove", (e) => {
       if (state.screen === "PLAY" && !state.paused && (document.pointerLockElement === canvas || mouseDragLook)) {
-        player.yaw += e.movementX * 0.0025;
-        player.pitch = Math.max(-1.2, Math.min(1.2, player.pitch + e.movementY * 0.0025));
+        const s = 0.0025 * (state.camSens || 1.0);
+        player.yaw += e.movementX * s;
+        player.pitch = Math.max(-1.2, Math.min(1.2, player.pitch + e.movementY * s));
       }
     });
     canvas.addEventListener("wheel", (e) => {
@@ -2852,6 +3271,13 @@
       if (e.code === "KeyB") { state.buildMode = !state.buildMode; syncHud(); }
       if (e.code === "KeyF") { state.flyMode = !state.flyMode; syncHud(); }
       if (e.code === "KeyV") { state.firstPerson = !state.firstPerson; syncHud(); }
+      if (e.code === "KeyI") {
+        if (ui.inventoryModal && !ui.inventoryModal.classList.contains("hidden")) {
+          ui.inventoryModal.classList.add("hidden");
+        } else {
+          openInventory();
+        }
+      }
       if (e.code === "KeyT") { ui.btnTime.click(); }
       if (e.code === "KeyM") { toggleMute(); }
       if (e.code === "KeyQ") { triggerDash(); }

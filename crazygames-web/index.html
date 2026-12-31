@@ -44,14 +44,15 @@
         <button id="btn-daily-bonus" class="action-btn primary">Daily Bonus: +50 Coins</button>
         <button id="btn-reward-coins" class="action-btn reward">Watch Ad: +100 Coins</button>
         <button id="btn-open-shop" class="action-btn">Blaster &amp; Pet Shop</button>
+        <button id="btn-lobby-settings" class="action-btn">Settings</button>
         <button id="btn-lobby-mute" class="action-btn">Sound: ON</button>
       </div>
 
       <div id="cg-banner-container" class="cg-banner"></div>
 
       <div class="controls-hint">
-        <strong>Keyboard &amp; Mouse:</strong> Click or Drag to Look • WASD/Arrows Move • Space Jump • F Fly • B Build/Play • V Camera • T Time • M Mute • 1-8 / Scroll Blocks • Left Click Shoot/Break • Right Click/E Place/Open Box<br/>
-        <strong>Controller / Remote:</strong> Left Stick/D-Pad Move • Right Stick Look • A Jump • X/RT Shoot • Y/LT Place/Box • B Mode • LB/RB Blocks • Start Pause
+        <strong>Keyboard &amp; Mouse:</strong> Click/Drag Look • WASD Move • Shift Sprint • C Crouch • Space Jump • Q Dash • F Fly • I Craft • B Build • V Cam • T Time • M Mute • Left Shoot/Break • Right/E Place/Use<br/>
+        <strong>Controller / Remote:</strong> Left Stick Move • Right Stick Look • A Jump • X/RT Shoot • Y/LT Place/Use • B Mode • LB/RB Blocks • Start Pause
       </div>
     </div>
   </div>
@@ -75,10 +76,17 @@
         <button id="btn-fly-toggle" class="hud-btn">Fly: OFF</button>
         <button id="btn-time-toggle" class="hud-btn">Time: DAY</button>
         <button id="btn-cam-toggle" class="hud-btn">3rd Person</button>
+        <button id="btn-hud-inv" class="hud-btn">Craft [I]</button>
         <button id="btn-hud-shop" class="hud-btn">Shop</button>
         <button id="btn-hud-mute" class="hud-btn">Sound: ON</button>
         <button id="btn-pause" class="hud-btn">Menu</button>
       </div>
+    </div>
+
+    <div id="survival-bars" class="survival-bars">
+      <div class="sbar-row"><span class="sbar-lbl">Food</span><div class="sbar-track"><div id="bar-hunger" class="sbar-fill hunger" style="width:100%"></div></div></div>
+      <div class="sbar-row"><span class="sbar-lbl">Water</span><div class="sbar-track"><div id="bar-thirst" class="sbar-fill thirst" style="width:100%"></div></div></div>
+      <div class="sbar-row"><span class="sbar-lbl">Stam</span><div class="sbar-track"><div id="bar-stamina" class="sbar-fill stamina" style="width:100%"></div></div></div>
     </div>
 
     <canvas id="minimap" class="minimap" width="116" height="116" title="Click to Open Full Map"></canvas>
@@ -111,10 +119,51 @@
       <h2>Game Paused</h2>
       <div class="modal-stack">
         <button id="btn-resume" class="action-btn primary">Resume Game</button>
+        <button id="btn-pause-settings" class="action-btn">Graphics &amp; Camera Settings</button>
         <button id="btn-pause-reward" class="action-btn reward">Watch Ad: Full Shield + 75 Coins</button>
         <button id="btn-spawn-wave" class="action-btn">Spawn SlimeBot Wave</button>
         <button id="btn-undo" class="action-btn">Undo Last Block Edit</button>
         <button id="btn-back-lobby" class="action-btn danger">Back to Lobby</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings Modal -->
+  <div id="settings-modal" class="overlay center hidden">
+    <div class="card modal-card">
+      <h2>Settings</h2>
+      <div class="modal-stack" style="text-align:left;gap:12px">
+        <label class="setting-row"><span>Graphics Quality</span>
+          <select id="set-quality" class="hud-btn">
+            <option value="HIGH">High</option>
+            <option value="MEDIUM" selected>Medium</option>
+            <option value="LOW">Low</option>
+          </select>
+        </label>
+        <label class="setting-row"><span>Camera Sensitivity</span>
+          <input id="set-sens" type="range" min="0.4" max="2.0" step="0.1" value="1.0" />
+        </label>
+        <label class="setting-row"><span>Camera Zoom</span>
+          <input id="set-zoom" type="range" min="3.5" max="8.0" step="0.5" value="5.2" />
+        </label>
+      </div>
+      <div class="modal-stack" style="margin-top:14px">
+        <button id="btn-settings-close" class="action-btn primary">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Inventory & Crafting Modal -->
+  <div id="inventory-modal" class="overlay center hidden">
+    <div class="card modal-card">
+      <div class="shop-header">
+        <h2>Backpack &amp; Crafting</h2>
+        <span class="pill green">Survival Kit</span>
+      </div>
+      <div id="inv-resources" class="top-stats" style="margin-bottom:12px"></div>
+      <div id="craft-list" class="shop-list"></div>
+      <div class="modal-stack">
+        <button id="btn-inv-close" class="action-btn primary">Close</button>
       </div>
     </div>
   </div>

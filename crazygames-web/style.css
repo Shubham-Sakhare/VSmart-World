@@ -561,6 +561,61 @@ html, body {
   border-color: #67e8f9;
 }
 
+.survival-bars {
+  position: fixed;
+  left: 14px;
+  bottom: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  pointer-events: none;
+  z-index: 14;
+}
+
+.sbar-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.sbar-lbl {
+  width: 38px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #e2e8f0;
+}
+
+.sbar-track {
+  width: 86px;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+.sbar-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.18s ease;
+}
+
+.sbar-fill.hunger { background: linear-gradient(90deg, #f97316, #facc15); }
+.sbar-fill.thirst { background: linear-gradient(90deg, #0284c7, #38bdf8); }
+.sbar-fill.stamina { background: linear-gradient(90deg, #16a34a, #4ade80); }
+
+.setting-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
 @media (max-width: 720px) {
   .minimap {
     top: 130px;
@@ -569,8 +624,13 @@ html, body {
     width: 82px;
     height: 82px;
   }
+  .survival-bars {
+    left: 10px;
+    bottom: 196px;
+    padding: 6px 8px;
+  }
   .hud-pill, .hud-btn {
-    font-size: 11px;
+    font-size: 12px;
     padding: 4px 8px;
   }
 }
