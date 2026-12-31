@@ -543,6 +543,20 @@ html, body {
   margin-bottom: 8px;
 }
 
+@media (max-width: 720px) {
+  .minimap {
+    top: 130px;
+    right: 10px;
+    left: auto;
+    width: 82px;
+    height: 82px;
+  }
+  .hud-pill, .hud-btn {
+    font-size: 11px;
+    padding: 4px 8px;
+  }
+}
+
 @media (max-width: 560px) {
   .puzzle-layout { flex-direction: column; }
 }

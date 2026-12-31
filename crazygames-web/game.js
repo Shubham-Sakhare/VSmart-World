@@ -512,15 +512,16 @@
       entities.stars.push({ x: sx, y: sy, z: sz, collected: false });
     }
 
-    // Ground-snapped Quiz Chests (plus Golden Tool Forge Box when ready)
-    const chestCount = isQuiz ? 5 : 3;
+    // Ground-snapped Quiz Chests (plus Golden Tool Forge Box every 5 solved quizzes)
+    const chestCount = 4;
     for (let i = 0; i < chestCount; i++) {
       const ang = (i / chestCount) * Math.PI * 2 + 0.5;
       const r = 9.5 + (i % 2) * 4.5;
       const qx = Math.max(4, Math.min(WORLD_SIZE - 5, cx + Math.cos(ang) * r));
       const qz = Math.max(4, Math.min(WORLD_SIZE - 5, cz + Math.sin(ang) * r));
-      const qy = getGroundY(qx, qz) + 0.5;
-      entities.chests.push({ x: qx, y: qy, z: qz, opened: false, isToolBox: false });
+      const gy = getGroundY(qx, qz);
+      if (getBlock(Math.floor(qx), Math.floor(gy - 1), Math.floor(qz)) === 7) continue;
+      entities.chests.push({ x: qx, y: gy + 0.5, z: qz, opened: false, isToolBox: false });
     }
 
     spawnBotWave(3);
@@ -883,7 +884,7 @@
       for (let z = 0; z < WORLD_SIZE; z++) {
         for (let x = 0; x < WORLD_SIZE; x++) {
           const isDock = x >= cxW + 4 && x <= cxW + 7 && (z === czW - 1 || z === czW);
-          const isHouse = Math.abs(x - (cxW - 9)) <= 3 && z >= czW - 11 && z <= czW - 4;
+          const isHouse = Math.abs(x - (cxW - 9)) <= 2 && z >= czW - 10 && z <= czW - 5;
           if (isDock || isHouse) continue;
           let topY = -1;
           for (let y = 11; y >= 3; y--) {
@@ -1215,13 +1216,13 @@
       window.VsmartCG.happytime();
       window.VsmartAudio.playStar();
       showToast(`Mission Complete! +${state.mission.reward} Coins`);
-      const nextTypes = ["BOTS", "BUILD", "STARS"];
+      const nextTypes = ["BOTS", "QUIZ", "BUILD", "STARS"];
       const nextType = nextTypes[(nextTypes.indexOf(type) + 1) % nextTypes.length];
       state.mission = {
         type: nextType,
         progress: 0,
-        goal: nextType === "BOTS" ? 3 : nextType === "BUILD" ? 5 : 2,
-        reward: 65,
+        goal: nextType === "BOTS" ? 3 : nextType === "QUIZ" ? 1 : nextType === "BUILD" ? 5 : 2,
+        reward: nextType === "QUIZ" ? 80 : 65,
       };
       persistSave();
     }
@@ -1234,14 +1235,44 @@
     return id !== 0 && id !== 7;
   }
 
+  function collidesPlayer(x, y, z) {
+    const r = 0.30;
+    const heights = [y + 0.35, y + 1.05, y + 1.55];
+    for (const hy of heights) {
+      if (
+        isSolidAt(x - r, hy, z - r) ||
+        isSolidAt(x + r, hy, z - r) ||
+        isSolidAt(x - r, hy, z + r) ||
+        isSolidAt(x + r, hy, z + r)
+      ) {
+        return true;
+      }
+    }
+    // Prevent clipping into trees, palms, boulders, and unopened chests
+    for (const pm of entities.palms) {
+      if (y < pm.y + pm.height && Math.hypot(x - pm.x, z - pm.z) < 0.55) return true;
+    }
+    for (const tr of entities.trees) {
+      if (y < tr.y + tr.height && Math.hypot(x - tr.x, z - tr.z) < 0.62) return true;
+    }
+    for (const rk of entities.rocks) {
+      if (y < rk.y + rk.sy + 0.2 && Math.hypot(x - rk.x, z - rk.z) < rk.sx * 0.55 + 0.25) return true;
+    }
+    for (const c of entities.chests) {
+      if (!c.opened && Math.abs(y - c.y) < 1.4 && Math.hypot(x - c.x, z - c.z) < 0.68) return true;
+    }
+    return false;
+  }
+
   const prevPadBtns = {};
   let padJumpHeld = false;
+  let padSprintHeld = false;
 
   function pollGamepad(dt) {
     if (!navigator.getGamepads) return { mx: 0, mz: 0 };
     const pads = navigator.getGamepads();
     const gp = pads && (pads[0] || pads[1] || pads[2] || pads[3]);
-    if (!gp) { padJumpHeld = false; return { mx: 0, mz: 0 }; }
+    if (!gp) { padJumpHeld = false; padSprintHeld = false; return { mx: 0, mz: 0 }; }
 
     const dz = (v) => (Math.abs(v) < 0.18 ? 0 : v);
     let mx = dz(gp.axes[0] || 0);
@@ -1259,6 +1290,7 @@
     }
 
     padJumpHeld = !!gp.buttons[0]?.pressed; // A / Cross
+    padSprintHeld = !!gp.buttons[10]?.pressed; // L3 Sprint
 
     const edge = (idx) => {
       const nowPressed = !!gp.buttons[idx]?.pressed;
@@ -1272,6 +1304,10 @@
     if (edge(1)) { state.buildMode = !state.buildMode; syncHud(); } // B -> Toggle Mode
     if (edge(4)) { state.selectedSlot = (state.selectedSlot + 7) % 8; renderHotbar(); } // LB
     if (edge(5)) { state.selectedSlot = (state.selectedSlot + 1) % 8; renderHotbar(); } // RB
+    if (edge(8)) { // Select -> Toggle Full Map
+      if (ui.fullmap && !ui.fullmap.classList.contains("hidden")) ui.btnCloseFullmap?.click();
+      else ui.minimap?.click();
+    }
     if (edge(9)) { document.getElementById("btn-pause").click(); } // Start -> Pause
 
     return { mx, mz };
@@ -1282,7 +1318,8 @@
 
     const pad = pollGamepad(dt);
     const baseSpeed = state.owned.boots_speed ? 9.5 : 7.0;
-    const speed = keys["ShiftLeft"] ? baseSpeed * 1.4 : baseSpeed;
+    const isSprinting = keys["ShiftLeft"] || keys["ShiftRight"] || padSprintHeld;
+    const speed = isSprinting ? baseSpeed * 1.4 : baseSpeed;
     let mx = touchInput.moveX + pad.mx;
     let mz = touchInput.moveZ + pad.mz;
     if (keys["KeyW"] || keys["ArrowUp"]) mz -= 1;
@@ -1313,13 +1350,19 @@
       }
       const nx = player.x + player.vx * dt;
       const nz = player.z + player.vz * dt;
-      if (!isSolidAt(nx, player.y + 0.4, player.z) && !isSolidAt(nx, player.y + 1.4, player.z)) {
+      if (!collidesPlayer(nx, player.y, player.z)) {
         player.x = nx;
+      } else if (player.onGround && !collidesPlayer(nx, player.y + 1.05, player.z)) {
+        player.x = nx;
+        player.y += 0.55;
       } else {
         player.vx = 0;
       }
-      if (!isSolidAt(player.x, player.y + 0.4, nz) && !isSolidAt(player.x, player.y + 1.4, nz)) {
+      if (!collidesPlayer(player.x, player.y, nz)) {
         player.z = nz;
+      } else if (player.onGround && !collidesPlayer(player.x, player.y + 1.05, nz)) {
+        player.z = nz;
+        player.y += 0.55;
       } else {
         player.vz = 0;
       }
@@ -1543,11 +1586,12 @@
     update(dt);
 
     if (!gl || gl.isContextLost()) return;
-    const maxDpr = state.fps < 30 ? 1.0 : 1.25;
-    const dpr = state.isTouchDevice ? 1.0 : Math.min(window.devicePixelRatio || 1, maxDpr);
-    const targetW = Math.max(1, Math.floor(window.innerWidth * dpr));
-    const targetH = Math.max(1, Math.floor(window.innerHeight * dpr));
-    if (canvas.width !== targetW || canvas.height !== targetH) {
+    const dpr = state.isTouchDevice ? 1.0 : Math.min(window.devicePixelRatio || 1, 1.25);
+    const cw = canvas.clientWidth || window.innerWidth;
+    const ch = canvas.clientHeight || window.innerHeight;
+    const targetW = Math.max(1, Math.floor(cw * dpr));
+    const targetH = Math.max(1, Math.floor(ch * dpr));
+    if (Math.abs(canvas.width - targetW) > 2 || Math.abs(canvas.height - targetH) > 2) {
       canvas.width = targetW;
       canvas.height = targetH;
       gl.viewport(0, 0, canvas.width, canvas.height);
@@ -2114,7 +2158,7 @@
     if (ui.hudForge) ui.hudForge.textContent = `${state.quizzesSolved % 5}/5`;
     ui.shopCoins.textContent = state.coins;
     const m = state.mission;
-    const mName = m.type === "BOTS" ? "Pop SlimeBots" : m.type === "BUILD" ? "Place/Break Blocks" : "Collect Stars";
+    const mName = m.type === "BOTS" ? "Pop SlimeBots" : m.type === "QUIZ" ? "Solve Quiz Box" : m.type === "BUILD" ? "Place/Break Blocks" : "Collect Stars";
     ui.hudMission.textContent = `${mName} (${m.progress}/${m.goal})`;
     ui.btnMode.textContent = `Mode: ${state.buildMode ? "BUILD" : "PLAY"}`;
     ui.btnFly.textContent = `Fly: ${state.flyMode ? "ON" : "OFF"}`;
@@ -2248,6 +2292,7 @@
           if (spawnForgeNext) {
             showToast("5 Quizzes Solved! Golden Tool Forge Box spawned on map!");
           }
+          advanceMission("QUIZ", 1);
           persistSave();
           syncHud();
         } else {
@@ -2290,7 +2335,6 @@
   // --- Controls Binding ---
   function bindEvents() {
     document.getElementById("btn-play-normal").onclick = () => startUniverse("NORMAL");
-    document.getElementById("btn-play-quiz").onclick = () => startUniverse("QUIZ");
     document.getElementById("btn-open-shop").onclick = openShop;
     document.getElementById("btn-hud-shop").onclick = openShop;
     document.getElementById("btn-shop-close").onclick = () => {
