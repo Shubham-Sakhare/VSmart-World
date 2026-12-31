@@ -568,6 +568,14 @@
 
   let boxVbo = null;
   let boxVertCount = 0;
+  let sphereVbo = null;
+  let sphereVertCount = 0;
+  let cylVbo = null;
+  let cylVertCount = 0;
+  let coneVbo = null;
+  let coneVertCount = 0;
+  let activeMeshVbo = null;
+  let activeMeshCount = 0;
 
   // Zero-GC reusable scratch matrices
   const scratchModel = new Float32Array(16);
@@ -736,7 +744,13 @@
     worldVbo = gl.createBuffer();
     waterVbo = gl.createBuffer();
     boxVbo = gl.createBuffer();
+    sphereVbo = gl.createBuffer();
+    cylVbo = gl.createBuffer();
+    coneVbo = gl.createBuffer();
     buildUnitBox();
+    buildUnitSphere();
+    buildUnitCylinder();
+    buildUnitCone();
     return true;
   }
 
@@ -771,6 +785,82 @@
     gl.bindBuffer(gl.ARRAY_BUFFER, boxVbo);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(arr), gl.STATIC_DRAW);
     boxVertCount = arr.length / 9;
+  }
+
+  function buildUnitSphere(lat = 10, lon = 14) {
+    const arr = [];
+    const pushV = (th, ph) => {
+      const st = Math.sin(th), ct = Math.cos(th), sp = Math.sin(ph), cp = Math.cos(ph);
+      const nx = st * cp, ny = ct, nz = st * sp;
+      arr.push(nx * 0.5, ny * 0.5, nz * 0.5, 1, 1, 1, nx, ny, nz);
+    };
+    for (let i = 0; i < lat; i++) {
+      const th0 = (i / lat) * Math.PI;
+      const th1 = ((i + 1) / lat) * Math.PI;
+      for (let j = 0; j < lon; j++) {
+        const ph0 = (j / lon) * Math.PI * 2;
+        const ph1 = ((j + 1) / lon) * Math.PI * 2;
+        if (i > 0) {
+          pushV(th0, ph0); pushV(th0, ph1); pushV(th1, ph1);
+        }
+        if (i < lat - 1) {
+          pushV(th0, ph0); pushV(th1, ph1); pushV(th1, ph0);
+        }
+      }
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, sphereVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(arr), gl.STATIC_DRAW);
+    sphereVertCount = arr.length / 9;
+  }
+
+  function buildUnitCylinder(segs = 12) {
+    const arr = [];
+    for (let i = 0; i < segs; i++) {
+      const ph0 = (i / segs) * Math.PI * 2;
+      const ph1 = ((i + 1) / segs) * Math.PI * 2;
+      const c0 = Math.cos(ph0), s0 = Math.sin(ph0);
+      const c1 = Math.cos(ph1), s1 = Math.sin(ph1);
+      // Side quad
+      arr.push(c0 * 0.5, 0.5, s0 * 0.5, 1, 1, 1, c0, 0, s0);
+      arr.push(c1 * 0.5, 0.5, s1 * 0.5, 1, 1, 1, c1, 0, s1);
+      arr.push(c1 * 0.5, -0.5, s1 * 0.5, 1, 1, 1, c1, 0, s1);
+      arr.push(c0 * 0.5, 0.5, s0 * 0.5, 1, 1, 1, c0, 0, s0);
+      arr.push(c1 * 0.5, -0.5, s1 * 0.5, 1, 1, 1, c1, 0, s1);
+      arr.push(c0 * 0.5, -0.5, s0 * 0.5, 1, 1, 1, c0, 0, s0);
+      // Top cap
+      arr.push(0, 0.5, 0, 1, 1, 1, 0, 1, 0);
+      arr.push(c1 * 0.5, 0.5, s1 * 0.5, 1, 1, 1, 0, 1, 0);
+      arr.push(c0 * 0.5, 0.5, s0 * 0.5, 1, 1, 1, 0, 1, 0);
+      // Bottom cap
+      arr.push(0, -0.5, 0, 1, 1, 1, 0, -1, 0);
+      arr.push(c0 * 0.5, -0.5, s0 * 0.5, 1, 1, 1, 0, -1, 0);
+      arr.push(c1 * 0.5, -0.5, s1 * 0.5, 1, 1, 1, 0, -1, 0);
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, cylVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(arr), gl.STATIC_DRAW);
+    cylVertCount = arr.length / 9;
+  }
+
+  function buildUnitCone(segs = 14) {
+    const arr = [];
+    const slopeY = 0.4472, slopeR = 0.8944;
+    for (let i = 0; i < segs; i++) {
+      const ph0 = (i / segs) * Math.PI * 2;
+      const ph1 = ((i + 1) / segs) * Math.PI * 2;
+      const c0 = Math.cos(ph0), s0 = Math.sin(ph0);
+      const c1 = Math.cos(ph1), s1 = Math.sin(ph1);
+      const cm = Math.cos((ph0 + ph1) * 0.5), sm = Math.sin((ph0 + ph1) * 0.5);
+      arr.push(0, 0.5, 0, 1, 1, 1, cm * slopeR, slopeY, sm * slopeR);
+      arr.push(c1 * 0.5, -0.5, s1 * 0.5, 1, 1, 1, c1 * slopeR, slopeY, s1 * slopeR);
+      arr.push(c0 * 0.5, -0.5, s0 * 0.5, 1, 1, 1, c0 * slopeR, slopeY, s0 * slopeR);
+      // Bottom cap
+      arr.push(0, -0.5, 0, 1, 1, 1, 0, -1, 0);
+      arr.push(c0 * 0.5, -0.5, s0 * 0.5, 1, 1, 1, 0, -1, 0);
+      arr.push(c1 * 0.5, -0.5, s1 * 0.5, 1, 1, 1, 0, -1, 0);
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, coneVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(arr), gl.STATIC_DRAW);
+    coneVertCount = arr.length / 9;
   }
 
   function rebuildWorldMesh() {
@@ -949,24 +1039,34 @@
     return out;
   }
 
+  function useMesh(vbo, count) {
+    if (activeMeshVbo === vbo) return;
+    activeMeshVbo = vbo;
+    activeMeshCount = count;
+    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+    gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 36, 0);
+    gl.vertexAttribPointer(aNorm, 3, gl.FLOAT, false, 36, 24);
+  }
+
   function beginBoxBatch() {
     if (boxBatchActive) return;
     boxBatchActive = true;
-    gl.bindBuffer(gl.ARRAY_BUFFER, boxVbo);
     gl.disableVertexAttribArray(aCol);
-    gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 36, 0);
-    gl.vertexAttribPointer(aNorm, 3, gl.FLOAT, false, 36, 24);
+    activeMeshVbo = null;
+    useMesh(boxVbo, boxVertCount);
   }
 
   function endBoxBatch() {
     if (!boxBatchActive) return;
     boxBatchActive = false;
+    activeMeshVbo = null;
     gl.enableVertexAttribArray(aCol);
   }
 
-  function drawBox(vp, x, y, z, sx, sy, sz, col) {
+  function drawMeshBox(vbo, count, vp, x, y, z, sx, sy, sz, col) {
     const autoBatch = !boxBatchActive;
     if (autoBatch) beginBoxBatch();
+    useMesh(vbo, count);
     scratchModel[0] = sx; scratchModel[1] = 0;  scratchModel[2] = 0;  scratchModel[3] = 0;
     scratchModel[4] = 0;  scratchModel[5] = sy; scratchModel[6] = 0;  scratchModel[7] = 0;
     scratchModel[8] = 0;  scratchModel[9] = 0;  scratchModel[10] = sz; scratchModel[11] = 0;
@@ -974,13 +1074,14 @@
     matMul(vp, scratchModel, scratchMvp);
     gl.uniformMatrix4fv(uMvp, false, scratchMvp);
     gl.vertexAttrib3f(aCol, col[0], col[1], col[2]);
-    gl.drawArrays(gl.TRIANGLES, 0, boxVertCount);
+    gl.drawArrays(gl.TRIANGLES, 0, count);
     if (autoBatch) endBoxBatch();
   }
 
-  function drawPart(vp, px, py, pz, yaw, ox, oy, oz, sx, sy, sz, col, pitch = 0) {
+  function drawMeshPart(vbo, count, vp, px, py, pz, yaw, ox, oy, oz, sx, sy, sz, col, pitch = 0) {
     const autoBatch = !boxBatchActive;
     if (autoBatch) beginBoxBatch();
+    useMesh(vbo, count);
     const cy = Math.cos(-yaw), syY = Math.sin(-yaw);
     const cp = Math.cos(pitch), sp = Math.sin(pitch);
     const wx = px + ox * cy + oz * syY;
@@ -993,9 +1094,18 @@
     matMul(vp, scratchModel, scratchMvp);
     gl.uniformMatrix4fv(uMvp, false, scratchMvp);
     gl.vertexAttrib3f(aCol, col[0], col[1], col[2]);
-    gl.drawArrays(gl.TRIANGLES, 0, boxVertCount);
+    gl.drawArrays(gl.TRIANGLES, 0, count);
     if (autoBatch) endBoxBatch();
   }
+
+  function drawBox(vp, x, y, z, sx, sy, sz, col) { drawMeshBox(boxVbo, boxVertCount, vp, x, y, z, sx, sy, sz, col); }
+  function drawPart(vp, px, py, pz, yaw, ox, oy, oz, sx, sy, sz, col, pitch = 0) { drawMeshPart(boxVbo, boxVertCount, vp, px, py, pz, yaw, ox, oy, oz, sx, sy, sz, col, pitch); }
+  function drawSphere(vp, x, y, z, sx, sy, sz, col) { drawMeshBox(sphereVbo, sphereVertCount, vp, x, y, z, sx, sy, sz, col); }
+  function drawSpherePart(vp, px, py, pz, yaw, ox, oy, oz, sx, sy, sz, col, pitch = 0) { drawMeshPart(sphereVbo, sphereVertCount, vp, px, py, pz, yaw, ox, oy, oz, sx, sy, sz, col, pitch); }
+  function drawCyl(vp, x, y, z, sx, sy, sz, col) { drawMeshBox(cylVbo, cylVertCount, vp, x, y, z, sx, sy, sz, col); }
+  function drawCylPart(vp, px, py, pz, yaw, ox, oy, oz, sx, sy, sz, col, pitch = 0) { drawMeshPart(cylVbo, cylVertCount, vp, px, py, pz, yaw, ox, oy, oz, sx, sy, sz, col, pitch); }
+  function drawCone(vp, x, y, z, sx, sy, sz, col) { drawMeshBox(coneVbo, coneVertCount, vp, x, y, z, sx, sy, sz, col); }
+  function drawConePart(vp, px, py, pz, yaw, ox, oy, oz, sx, sy, sz, col, pitch = 0) { drawMeshPart(coneVbo, coneVertCount, vp, px, py, pz, yaw, ox, oy, oz, sx, sy, sz, col, pitch); }
 
   // --- Raycast for Build / Break ---
   function raycastBlock(maxDist = 7.0) {
@@ -1515,39 +1625,36 @@
     // Sky Sun/Moon Orb, Distant Mountains, Fluffy Clouds & Flying Jungle Birds (batched)
     beginBoxBatch();
     const orbCol = state.timeOfDay === "NIGHT" ? [0.88, 0.92, 1.0] : (state.timeOfDay === "SUNSET" ? [1.0, 0.55, 0.25] : [1.0, 0.95, 0.60]);
-    drawBox(vp, WORLD_SIZE * 0.5 + pal.sun[0] * 45, 36, WORLD_SIZE * 0.5 + pal.sun[2] * 45, 4.5, 4.5, 4.5, orbCol);
+    drawSphere(vp, WORLD_SIZE * 0.5 + pal.sun[0] * 45, 36, WORLD_SIZE * 0.5 + pal.sun[2] * 45, 5.0, 5.0, 5.0, orbCol);
     if (state.timeOfDay === "NIGHT") {
       for (let st = 0; st < 8; st++) {
         const sx = ((st * 19) % 52) - 2;
         const sz = ((st * 23) % 52) - 2;
         const tw = 0.25 + 0.12 * Math.sin(now * 0.004 + st);
-        drawBox(vp, sx, 30 + (st % 4), sz, tw, tw, tw, [0.95, 0.97, 1.0]);
+        drawSphere(vp, sx, 30 + (st % 4), sz, tw, tw, tw, [0.95, 0.97, 1.0]);
       }
     }
-    // Distant Misty Blue-Teal Tapered Mountain Peaks around the valley horizon
+    // Distant Smooth Conical Blue-Teal Mountain Peaks around the valley horizon
     const mtnCol = state.timeOfDay === "NIGHT" ? [0.08, 0.14, 0.22] : [0.30, 0.62, 0.68];
-    const mtnMidCol = state.timeOfDay === "NIGHT" ? [0.07, 0.12, 0.20] : [0.40, 0.72, 0.78];
-    const mtnFarCol = state.timeOfDay === "NIGHT" ? [0.06, 0.10, 0.18] : [0.56, 0.84, 0.88];
+    const mtnFarCol = state.timeOfDay === "NIGHT" ? [0.06, 0.10, 0.18] : [0.48, 0.78, 0.84];
     for (let m = 0; m < 16; m++) {
       const ang = (m / 16) * Math.PI * 2;
       const dist = 58 + (m % 2) * 8;
       const mx = WORLD_SIZE / 2 + Math.cos(ang) * dist;
       const mz = WORLD_SIZE / 2 + Math.sin(ang) * dist;
-      const mh = 18 + (m % 3) * 6;
-      drawPart(vp, mx, mh * 0.22, mz, ang, 0, 0, 0, 22, mh * 0.45, 22, mtnCol);
-      drawPart(vp, mx, mh * 0.56, mz, ang + 0.4, 0, 0, 0, 15, mh * 0.34, 15, mtnMidCol);
-      drawPart(vp, mx, mh * 0.82, mz, ang + 0.8, 0, 0, 0, 9, mh * 0.26, 9, mtnFarCol);
-      drawPart(vp, mx, mh * 1.00, mz, ang, 0, 0, 0, 4.5, mh * 0.16, 4.5, [0.76, 0.94, 0.96]);
+      const mh = 20 + (m % 3) * 7;
+      drawCone(vp, mx, mh * 0.45, mz, 28, mh, 28, m % 2 === 0 ? mtnCol : mtnFarCol);
+      drawCone(vp, mx, mh * 0.85, mz, 10, mh * 0.35, 10, [0.76, 0.94, 0.96]);
     }
-    // Fluffy Multi-Puff Clouds
+    // Fluffy Smooth Spherical Clouds
     const cloudCol = state.timeOfDay === "NIGHT" ? [0.22, 0.28, 0.42] : [0.98, 0.99, 1.0];
     for (let c = 0; c < 6; c++) {
       const clX = ((c * 16 + now * 0.0011) % 88) - 16;
       const clZ = -8 + c * 13;
       const clY = 26 + (c % 2) * 3;
-      drawBox(vp, clX, clY, clZ, 8.0, 2.0, 4.4, cloudCol);
-      drawBox(vp, clX - 2.2, clY + 1.2, clZ, 4.5, 2.2, 3.2, cloudCol);
-      drawBox(vp, clX + 2.0, clY + 0.9, clZ + 0.4, 4.0, 1.8, 3.0, cloudCol);
+      drawSphere(vp, clX, clY, clZ, 8.2, 3.0, 5.2, cloudCol);
+      drawSphere(vp, clX - 2.6, clY + 1.1, clZ, 5.4, 2.8, 4.0, cloudCol);
+      drawSphere(vp, clX + 2.4, clY + 0.8, clZ + 0.4, 5.0, 2.4, 3.8, cloudCol);
     }
     // Flying Jungle Birds
     for (let b = 0; b < 2; b++) {
@@ -1615,42 +1722,37 @@
       const hairBlue = [0.24, 0.41, 0.64];
       const hairLight = [0.35, 0.55, 0.80];
 
-      // Olive Cargo Pants + Armored Shin-Guard Explorer Boots
-      drawPart(vp, px, py, pz, yw, -0.14, 0.40, 0, 0.21, 0.36, 0.23, olivePants, limbSwing);
-      drawPart(vp, px, py, pz, yw,  0.14, 0.40, 0, 0.21, 0.36, 0.23, olivePants, -limbSwing);
-      drawPart(vp, px, py, pz, yw, -0.14, 0.18, 0, 0.23, 0.22, 0.25, steel, limbSwing);
-      drawPart(vp, px, py, pz, yw,  0.14, 0.18, 0, 0.23, 0.22, 0.25, steel, -limbSwing);
-      drawPart(vp, px, py, pz, yw, -0.14, 0.07, -0.03, 0.24, 0.13, 0.30, bootLeather, limbSwing);
-      drawPart(vp, px, py, pz, yw,  0.14, 0.07, -0.03, 0.24, 0.13, 0.30, bootLeather, -limbSwing);
-      drawPart(vp, px, py, pz, yw, -0.14, 0.12, -0.05, 0.25, 0.05, 0.26, state.owned.boots_speed ? [0.15, 0.90, 1.0] : orangeJacket, limbSwing);
-      drawPart(vp, px, py, pz, yw,  0.14, 0.12, -0.05, 0.25, 0.05, 0.26, state.owned.boots_speed ? [0.15, 0.90, 1.0] : orangeJacket, -limbSwing);
+      // Olive Cargo Pants + Armored Shin-Guard Explorer Boots (Cylindrical Limbs)
+      drawCylPart(vp, px, py, pz, yw, -0.14, 0.40, 0, 0.21, 0.38, 0.21, olivePants, limbSwing);
+      drawCylPart(vp, px, py, pz, yw,  0.14, 0.40, 0, 0.21, 0.38, 0.21, olivePants, -limbSwing);
+      drawCylPart(vp, px, py, pz, yw, -0.14, 0.18, 0, 0.23, 0.24, 0.23, steel, limbSwing);
+      drawCylPart(vp, px, py, pz, yw,  0.14, 0.18, 0, 0.23, 0.24, 0.23, steel, -limbSwing);
+      drawSpherePart(vp, px, py, pz, yw, -0.14, 0.07, -0.04, 0.24, 0.14, 0.32, bootLeather, limbSwing);
+      drawSpherePart(vp, px, py, pz, yw,  0.14, 0.07, -0.04, 0.24, 0.14, 0.32, bootLeather, -limbSwing);
+      drawCylPart(vp, px, py, pz, yw, -0.14, 0.12, -0.04, 0.25, 0.06, 0.25, state.owned.boots_speed ? [0.15, 0.90, 1.0] : orangeJacket, limbSwing);
+      drawCylPart(vp, px, py, pz, yw,  0.14, 0.12, -0.04, 0.25, 0.06, 0.25, state.owned.boots_speed ? [0.15, 0.90, 1.0] : orangeJacket, -limbSwing);
 
       // Belt + Purple Inner Tunic + High-Collar Orange Cropped Jacket + Explorer Backpack
-      drawPart(vp, px, py, pz, yw, 0, 0.57, 0, 0.47, 0.08, 0.30, bootLeather, runLean);
-      drawPart(vp, px, py, pz, yw, 0, 0.72, 0, 0.44, 0.46, 0.26, purpleTunic, runLean);
-      drawPart(vp, px, py, pz, yw, 0, 0.94, 0.04, 0.54, 0.40, 0.26, orangeJacket, runLean);
-      drawPart(vp, px, py, pz, yw, -0.19, 0.94, -0.07, 0.18, 0.40, 0.20, orangeJacket, runLean);
-      drawPart(vp, px, py, pz, yw,  0.19, 0.94, -0.07, 0.18, 0.40, 0.20, orangeJacket, runLean);
-      // Explorer Backpack
-      drawPart(vp, px, py, pz, yw, 0, 0.92, 0.22, 0.34, 0.38, 0.16, [0.42, 0.30, 0.20], runLean);
-      drawPart(vp, px, py, pz, yw, 0, 1.13, 0.22, 0.36, 0.10, 0.18, [0.22, 0.54, 0.32], runLean);
+      drawCylPart(vp, px, py, pz, yw, 0, 0.57, 0, 0.48, 0.08, 0.32, bootLeather, runLean);
+      drawCylPart(vp, px, py, pz, yw, 0, 0.72, 0, 0.44, 0.46, 0.28, purpleTunic, runLean);
+      drawSpherePart(vp, px, py, pz, yw, 0, 0.94, 0.02, 0.56, 0.42, 0.32, orangeJacket, runLean);
+      drawSpherePart(vp, px, py, pz, yw, 0, 0.92, 0.22, 0.36, 0.40, 0.20, [0.42, 0.30, 0.20], runLean);
+      drawSpherePart(vp, px, py, pz, yw, 0, 1.13, 0.22, 0.36, 0.12, 0.20, [0.22, 0.54, 0.32], runLean);
       // Neck & Tall High Collar
-      drawPart(vp, px, py, pz, yw, 0, 1.17, 0, 0.18, 0.12, 0.18, skin, runLean);
-      drawPart(vp, px, py, pz, yw, 0, 1.15, 0.08, 0.44, 0.14, 0.16, orangeJacket, runLean);
-      drawPart(vp, px, py, pz, yw, -0.19, 1.15, -0.02, 0.10, 0.14, 0.24, orangeJacket, runLean);
-      drawPart(vp, px, py, pz, yw,  0.19, 1.15, -0.02, 0.10, 0.14, 0.24, orangeJacket, runLean);
+      drawCylPart(vp, px, py, pz, yw, 0, 1.17, 0, 0.18, 0.14, 0.18, skin, runLean);
+      drawCylPart(vp, px, py, pz, yw, 0, 1.15, 0.04, 0.44, 0.14, 0.30, orangeJacket, runLean);
 
-      // Arms + Heavy Metallic Gauntlets + Knuckles
-      drawPart(vp, px, py, pz, yw, -0.36, 0.98, 0, 0.18, 0.24, 0.20, orangeJacket, -limbSwing);
-      drawPart(vp, px, py, pz, yw, -0.38, 0.74, 0, 0.24, 0.26, 0.24, steel, -limbSwing);
-      drawPart(vp, px, py, pz, yw, -0.38, 0.80, 0, 0.26, 0.06, 0.26, darkSteel, -limbSwing);
-      drawPart(vp, px, py, pz, yw, -0.38, 0.58, 0, 0.22, 0.14, 0.22, [0.48, 0.32, 0.22], -limbSwing);
+      // Cylindrical Arms + Heavy Metallic Gauntlets + Rounded Hands
+      drawCylPart(vp, px, py, pz, yw, -0.36, 0.98, 0, 0.18, 0.26, 0.18, orangeJacket, -limbSwing);
+      drawCylPart(vp, px, py, pz, yw, -0.38, 0.74, 0, 0.24, 0.26, 0.24, steel, -limbSwing);
+      drawCylPart(vp, px, py, pz, yw, -0.38, 0.80, 0, 0.26, 0.06, 0.26, darkSteel, -limbSwing);
+      drawSpherePart(vp, px, py, pz, yw, -0.38, 0.58, 0, 0.22, 0.16, 0.22, [0.48, 0.32, 0.22], -limbSwing);
 
       const actionOffset = player.actionType === "SHOOT" ? actionKick * 0.45 : (player.actionType === "SWING" ? -actionKick * 0.95 : 0);
       const rightArmPitch = (state.buildMode ? -0.45 : -0.75 + limbSwing * 0.35) + actionOffset;
-      drawPart(vp, px, py, pz, yw,  0.36, 0.98, -0.02, 0.18, 0.24, 0.20, orangeJacket, rightArmPitch);
-      drawPart(vp, px, py, pz, yw,  0.38, 0.78, -0.10, 0.24, 0.26, 0.24, steel, rightArmPitch);
-      drawPart(vp, px, py, pz, yw,  0.38, 0.83, -0.10, 0.26, 0.06, 0.26, darkSteel, rightArmPitch);
+      drawCylPart(vp, px, py, pz, yw,  0.36, 0.98, -0.02, 0.18, 0.26, 0.18, orangeJacket, rightArmPitch);
+      drawCylPart(vp, px, py, pz, yw,  0.38, 0.78, -0.10, 0.24, 0.26, 0.24, steel, rightArmPitch);
+      drawCylPart(vp, px, py, pz, yw,  0.38, 0.83, -0.10, 0.26, 0.06, 0.26, darkSteel, rightArmPitch);
 
       // Held Sci-Fi Blaster (Play) or Selected Block (Build)
       if (state.buildMode) {
@@ -1659,38 +1761,38 @@
       } else {
         const blCol = state.owned.blaster_mk2 ? [1.0, 0.72, 0.15] : [0.22, 0.88, 1.0];
         const recoilZ = player.actionType === "SHOOT" ? actionKick * 0.08 : 0;
-        drawPart(vp, px, py, pz, yw, 0.38, 0.74, -0.34 + recoilZ, 0.11, 0.13, 0.36, [0.20, 0.24, 0.32], actionOffset * 0.5);
-        drawPart(vp, px, py, pz, yw, 0.38, 0.76, -0.48 + recoilZ, 0.09, 0.09, 0.16, blCol, actionOffset * 0.5);
+        drawCylPart(vp, px, py, pz, yw, 0.38, 0.74, -0.34 + recoilZ, 0.11, 0.36, 0.11, [0.20, 0.24, 0.32], Math.PI * 0.5 + actionOffset * 0.5);
+        drawSpherePart(vp, px, py, pz, yw, 0.38, 0.76, -0.50 + recoilZ, 0.11, 0.11, 0.16, blCol, actionOffset * 0.5);
         if (player.actionType === "SHOOT" && actionKick > 0.35) {
-          drawPart(vp, px, py, pz, yw, 0.38, 0.76, -0.64, 0.16, 0.16, 0.16, [1.0, 0.94, 0.45]);
+          drawSpherePart(vp, px, py, pz, yw, 0.38, 0.76, -0.64, 0.18, 0.18, 0.18, [1.0, 0.94, 0.45]);
         }
       }
 
-      // Expressive Head, Ears, Nose, Eyebrows, Eyes & Layered Spiky Blue Hair
-      drawPart(vp, px, py, pz, yw, 0, 1.38, 0, 0.42, 0.42, 0.40, skin);
-      drawPart(vp, px, py, pz, yw, -0.23, 1.38, 0, 0.06, 0.12, 0.08, skin);
-      drawPart(vp, px, py, pz, yw,  0.23, 1.38, 0, 0.06, 0.12, 0.08, skin);
-      drawPart(vp, px, py, pz, yw,  0, 1.33, -0.22, 0.07, 0.06, 0.06, [0.88, 0.66, 0.52]);
-      drawPart(vp, px, py, pz, yw, -0.10, 1.39, -0.20, 0.09, 0.09, 0.04, [1.0, 1.0, 1.0]);
-      drawPart(vp, px, py, pz, yw,  0.10, 1.39, -0.20, 0.09, 0.09, 0.04, [1.0, 1.0, 1.0]);
-      drawPart(vp, px, py, pz, yw, -0.10, 1.39, -0.21, 0.05, 0.06, 0.04, [0.10, 0.12, 0.18]);
-      drawPart(vp, px, py, pz, yw,  0.10, 1.39, -0.21, 0.05, 0.06, 0.04, [0.10, 0.12, 0.18]);
-      drawPart(vp, px, py, pz, yw, -0.10, 1.46, -0.21, 0.11, 0.03, 0.03, [0.14, 0.16, 0.22]);
-      drawPart(vp, px, py, pz, yw,  0.10, 1.46, -0.21, 0.11, 0.03, 0.03, [0.14, 0.16, 0.22]);
-      drawPart(vp, px, py, pz, yw,  0, 1.26, -0.20, 0.11, 0.03, 0.03, [0.76, 0.38, 0.34]);
+      // Expressive Rounded Head, Ears, Nose, Eyes & Layered Spiky Blue Hair
+      drawSpherePart(vp, px, py, pz, yw, 0, 1.38, 0, 0.44, 0.46, 0.42, skin);
+      drawSpherePart(vp, px, py, pz, yw, -0.22, 1.38, 0, 0.08, 0.13, 0.08, skin);
+      drawSpherePart(vp, px, py, pz, yw,  0.22, 1.38, 0, 0.08, 0.13, 0.08, skin);
+      drawSpherePart(vp, px, py, pz, yw,  0, 1.33, -0.21, 0.08, 0.06, 0.08, [0.88, 0.66, 0.52]);
+      drawSpherePart(vp, px, py, pz, yw, -0.10, 1.39, -0.19, 0.09, 0.09, 0.04, [1.0, 1.0, 1.0]);
+      drawSpherePart(vp, px, py, pz, yw,  0.10, 1.39, -0.19, 0.09, 0.09, 0.04, [1.0, 1.0, 1.0]);
+      drawSpherePart(vp, px, py, pz, yw, -0.10, 1.39, -0.20, 0.05, 0.06, 0.04, [0.10, 0.12, 0.18]);
+      drawSpherePart(vp, px, py, pz, yw,  0.10, 1.39, -0.20, 0.05, 0.06, 0.04, [0.10, 0.12, 0.18]);
+      drawPart(vp, px, py, pz, yw, -0.10, 1.46, -0.20, 0.11, 0.03, 0.03, [0.14, 0.16, 0.22]);
+      drawPart(vp, px, py, pz, yw,  0.10, 1.46, -0.20, 0.11, 0.03, 0.03, [0.14, 0.16, 0.22]);
+      drawSpherePart(vp, px, py, pz, yw,  0, 1.26, -0.19, 0.10, 0.04, 0.04, [0.76, 0.38, 0.34]);
 
-      // Spiky Blue Hair Crown & Bangs
-      drawPart(vp, px, py, pz, yw, 0, 1.56, 0.04, 0.48, 0.20, 0.46, hairBlue);
-      drawPart(vp, px, py, pz, yw, 0, 1.45, 0.18, 0.46, 0.28, 0.14, hairBlue);
-      drawPart(vp, px, py, pz, yw, -0.12, 1.68, -0.02, 0.18, 0.22, 0.18, hairLight, -0.35);
-      drawPart(vp, px, py, pz, yw,  0.10, 1.70,  0.02, 0.20, 0.26, 0.20, hairBlue, -0.45);
-      drawPart(vp, px, py, pz, yw,  0.00, 1.66,  0.16, 0.22, 0.22, 0.20, hairLight, -0.65);
-      drawPart(vp, px, py, pz, yw, -0.22, 1.55, -0.04, 0.12, 0.18, 0.16, hairBlue, -0.25);
-      drawPart(vp, px, py, pz, yw,  0.22, 1.55, -0.04, 0.12, 0.18, 0.16, hairBlue, -0.25);
-      drawPart(vp, px, py, pz, yw, -0.08, 1.53, -0.20, 0.14, 0.10, 0.12, hairLight, 0.35);
+      // Spiky Blue Hair Crown & Conical Hair Locks
+      drawSpherePart(vp, px, py, pz, yw, 0, 1.54, 0.04, 0.48, 0.26, 0.46, hairBlue);
+      drawSpherePart(vp, px, py, pz, yw, 0, 1.44, 0.16, 0.44, 0.28, 0.18, hairBlue);
+      drawConePart(vp, px, py, pz, yw, -0.12, 1.68, -0.02, 0.18, 0.26, 0.18, hairLight, -0.35);
+      drawConePart(vp, px, py, pz, yw,  0.10, 1.72,  0.02, 0.20, 0.30, 0.20, hairBlue, -0.45);
+      drawConePart(vp, px, py, pz, yw,  0.00, 1.66,  0.16, 0.22, 0.26, 0.22, hairLight, -0.65);
+      drawConePart(vp, px, py, pz, yw, -0.22, 1.56, -0.04, 0.14, 0.20, 0.14, hairBlue, -0.25);
+      drawConePart(vp, px, py, pz, yw,  0.22, 1.56, -0.04, 0.14, 0.20, 0.14, hairBlue, -0.25);
+      drawConePart(vp, px, py, pz, yw, -0.08, 1.53, -0.20, 0.14, 0.14, 0.14, hairLight, 0.45);
     }
 
-    // Realistic 4-Legged Animated Companion Dog/Fox (4 Legs, Collar, Snout, Nose, Ears, Wagging Tail)
+    // Realistic 4-Legged Animated Companion Dog/Fox (Cylindrical Legs, Rounded Body, Snout, Nose, Ears, Tail)
     {
       const petCol = state.owned.pet_dragon ? [1.0, 0.78, 0.20] : [0.88, 0.62, 0.32];
       const petAccent = state.owned.pet_dragon ? [1.0, 0.42, 0.18] : [0.42, 0.26, 0.16];
@@ -1698,36 +1800,32 @@
       const pLeg = player.isMoving ? Math.sin(player.walkPhase * 1.3) * 0.45 : 0;
       const tailWag = Math.sin(now * 0.015) * 0.38;
       const ptx = player.petX, pty = player.petY + pBob, ptz = player.petZ, pyaw = player.yaw;
-      // 4 animated legs
-      drawPart(vp, ptx, pty, ptz, pyaw, -0.11, 0.10, -0.16, 0.09, 0.22, 0.09, petCol, pLeg);
-      drawPart(vp, ptx, pty, ptz, pyaw,  0.11, 0.10, -0.16, 0.09, 0.22, 0.09, petCol, -pLeg);
-      drawPart(vp, ptx, pty, ptz, pyaw, -0.11, 0.10,  0.16, 0.09, 0.22, 0.09, petCol, -pLeg);
-      drawPart(vp, ptx, pty, ptz, pyaw,  0.11, 0.10,  0.16, 0.09, 0.22, 0.09, petCol, pLeg);
-      // Body, chest & collar
-      drawPart(vp, ptx, pty, ptz, pyaw, 0, 0.24, 0, 0.32, 0.24, 0.48, petCol);
-      drawPart(vp, ptx, pty, ptz, pyaw, 0, 0.33, -0.20, 0.26, 0.07, 0.12, [0.92, 0.22, 0.28]);
-      // Head, snout, nose, floppy ears & eyes
-      drawPart(vp, ptx, pty, ptz, pyaw, 0, 0.44, -0.25, 0.28, 0.24, 0.26, petCol);
-      drawPart(vp, ptx, pty, ptz, pyaw, 0, 0.39, -0.42, 0.15, 0.11, 0.14, [0.96, 0.84, 0.68]);
-      drawPart(vp, ptx, pty, ptz, pyaw, 0, 0.42, -0.50, 0.06, 0.05, 0.04, [0.10, 0.10, 0.14]);
-      drawPart(vp, ptx, pty, ptz, pyaw, -0.14, 0.46, -0.22, 0.07, 0.16, 0.10, petAccent);
-      drawPart(vp, ptx, pty, ptz, pyaw,  0.14, 0.46, -0.22, 0.07, 0.16, 0.10, petAccent);
-      drawPart(vp, ptx, pty, ptz, pyaw, -0.07, 0.47, -0.39, 0.05, 0.05, 0.04, [0.10, 0.10, 0.14]);
-      drawPart(vp, ptx, pty, ptz, pyaw,  0.07, 0.47, -0.39, 0.05, 0.05, 0.04, [0.10, 0.10, 0.14]);
-      // Wagging tail
-      drawPart(vp, ptx, pty, ptz, pyaw, 0, 0.30, 0.30, 0.07, 0.22, 0.07, petAccent, 0.55 + tailWag);
+      drawCylPart(vp, ptx, pty, ptz, pyaw, -0.11, 0.10, -0.16, 0.09, 0.22, 0.09, petCol, pLeg);
+      drawCylPart(vp, ptx, pty, ptz, pyaw,  0.11, 0.10, -0.16, 0.09, 0.22, 0.09, petCol, -pLeg);
+      drawCylPart(vp, ptx, pty, ptz, pyaw, -0.11, 0.10,  0.16, 0.09, 0.22, 0.09, petCol, -pLeg);
+      drawCylPart(vp, ptx, pty, ptz, pyaw,  0.11, 0.10,  0.16, 0.09, 0.22, 0.09, petCol, pLeg);
+      drawSpherePart(vp, ptx, pty, ptz, pyaw, 0, 0.24, 0, 0.34, 0.26, 0.50, petCol);
+      drawCylPart(vp, ptx, pty, ptz, pyaw, 0, 0.33, -0.20, 0.26, 0.07, 0.18, [0.92, 0.22, 0.28]);
+      drawSpherePart(vp, ptx, pty, ptz, pyaw, 0, 0.44, -0.25, 0.30, 0.26, 0.28, petCol);
+      drawSpherePart(vp, ptx, pty, ptz, pyaw, 0, 0.39, -0.42, 0.16, 0.12, 0.16, [0.96, 0.84, 0.68]);
+      drawSpherePart(vp, ptx, pty, ptz, pyaw, 0, 0.42, -0.50, 0.07, 0.06, 0.05, [0.10, 0.10, 0.14]);
+      drawSpherePart(vp, ptx, pty, ptz, pyaw, -0.14, 0.46, -0.22, 0.08, 0.18, 0.10, petAccent);
+      drawSpherePart(vp, ptx, pty, ptz, pyaw,  0.14, 0.46, -0.22, 0.08, 0.18, 0.10, petAccent);
+      drawSpherePart(vp, ptx, pty, ptz, pyaw, -0.07, 0.47, -0.38, 0.05, 0.05, 0.04, [0.10, 0.10, 0.14]);
+      drawSpherePart(vp, ptx, pty, ptz, pyaw,  0.07, 0.47, -0.38, 0.05, 0.05, 0.04, [0.10, 0.10, 0.14]);
+      drawCylPart(vp, ptx, pty, ptz, pyaw, 0, 0.30, 0.30, 0.07, 0.24, 0.07, petAccent, 0.55 + tailWag);
     }
 
-    // Ground Contact Shadows & Glowing Mystery Box Sky Beacons
+    // Round Ground Contact Shadows & Glowing Mystery Box Sky Beacons
     if (state.screen === "PLAY" && !state.firstPerson) {
-      drawBox(vp, player.x, player.y + 0.03, player.z, 0.56, 0.04, 0.56, [0.08, 0.12, 0.18]);
+      drawCyl(vp, player.x, player.y + 0.03, player.z, 0.58, 0.04, 0.58, [0.10, 0.16, 0.14]);
     }
-    drawBox(vp, player.petX, player.petY - 0.02, player.petZ, 0.36, 0.04, 0.36, [0.08, 0.12, 0.18]);
+    drawCyl(vp, player.petX, player.petY - 0.02, player.petZ, 0.38, 0.04, 0.38, [0.10, 0.16, 0.14]);
 
-    // Stars, Mystery Boxes + Sky Beacons, Animated SlimeBots, Bolts, Particles
+    // Glowing Star Orbs, Mystery Boxes + Sky Beacons, Round Glossy SlimeBots, Bolts, Particles
     const bob = Math.sin(now * 0.004) * 0.25;
     for (const s of entities.stars) {
-      if (!s.collected) drawBox(vp, s.x, s.y + bob, s.z, 0.55, 0.55, 0.55, [1.0, 0.85, 0.15]);
+      if (!s.collected) drawSphere(vp, s.x, s.y + bob, s.z, 0.60, 0.60, 0.60, [1.0, 0.85, 0.15]);
     }
     for (const c of entities.chests) {
       if (!c.opened) {
@@ -1739,8 +1837,7 @@
         drawBox(vp, c.x, cy + 0.40, c.z, 0.96, 0.16, 0.96, trimCol);
         drawBox(vp, c.x, cy + 0.10, c.z, 0.96, 0.10, 0.96, trimCol);
         drawBox(vp, c.x, cy + 0.24, c.z + 0.47, 0.22, 0.24, 0.08, [1.0, 0.92, 0.35]);
-        // Tall glowing sky beacon so Mystery & Tool Forge Boxes are easy to spot on the map
-        drawBox(vp, c.x, c.y + 8.0, c.z, c.isToolBox ? 0.22 : 0.16, 15.0, c.isToolBox ? 0.22 : 0.16, beamCol);
+        drawCyl(vp, c.x, c.y + 8.0, c.z, c.isToolBox ? 0.22 : 0.16, 15.0, c.isToolBox ? 0.22 : 0.16, beamCol);
       }
     }
     for (let idxBot = 0; idxBot < entities.bots.length; idxBot++) {
@@ -1748,19 +1845,18 @@
       if (!bot.popped) {
         const hop = Math.abs(Math.sin(now * 0.005 + idxBot)) * 0.35;
         const botYaw = Math.atan2(player.x - bot.x, player.z - bot.z);
-        drawBox(vp, bot.x, bot.y - 0.35, bot.z, 0.76, 0.04, 0.76, [0.08, 0.12, 0.18]);
-        drawPart(vp, bot.x, bot.y + hop, bot.z, botYaw, 0, 0, 0, 0.84, 0.72, 0.84, [0.18, 0.84, 0.36]);
-        drawPart(vp, bot.x, bot.y + hop, bot.z, botYaw, 0, 0.40, 0, 0.54, 0.20, 0.54, [0.28, 0.94, 0.48]);
-        // Expressive eyes + leaf sprout
-        drawPart(vp, bot.x, bot.y + hop, bot.z, botYaw, -0.18, 0.12, 0.43, 0.14, 0.16, 0.06, [0.08, 0.10, 0.14]);
-        drawPart(vp, bot.x, bot.y + hop, bot.z, botYaw,  0.18, 0.12, 0.43, 0.14, 0.16, 0.06, [0.08, 0.10, 0.14]);
-        drawPart(vp, bot.x, bot.y + hop, bot.z, botYaw, -0.16, 0.16, 0.45, 0.05, 0.05, 0.04, [1.0, 1.0, 1.0]);
-        drawPart(vp, bot.x, bot.y + hop, bot.z, botYaw,  0.20, 0.16, 0.45, 0.05, 0.05, 0.04, [1.0, 1.0, 1.0]);
-        drawPart(vp, bot.x, bot.y + hop, bot.z, botYaw, 0, 0.56, 0, 0.08, 0.18, 0.08, [0.34, 0.88, 0.24]);
+        drawCyl(vp, bot.x, bot.y - 0.35, bot.z, 0.80, 0.04, 0.80, [0.10, 0.16, 0.14]);
+        drawSpherePart(vp, bot.x, bot.y + hop, bot.z, botYaw, 0, 0, 0, 0.92, 0.78, 0.92, [0.18, 0.84, 0.36]);
+        drawSpherePart(vp, bot.x, bot.y + hop, bot.z, botYaw, 0, 0.36, 0, 0.54, 0.24, 0.54, [0.34, 0.96, 0.52]);
+        drawSpherePart(vp, bot.x, bot.y + hop, bot.z, botYaw, -0.18, 0.12, 0.43, 0.14, 0.16, 0.06, [0.08, 0.10, 0.14]);
+        drawSpherePart(vp, bot.x, bot.y + hop, bot.z, botYaw,  0.18, 0.12, 0.43, 0.14, 0.16, 0.06, [0.08, 0.10, 0.14]);
+        drawSpherePart(vp, bot.x, bot.y + hop, bot.z, botYaw, -0.16, 0.16, 0.46, 0.05, 0.05, 0.04, [1.0, 1.0, 1.0]);
+        drawSpherePart(vp, bot.x, bot.y + hop, bot.z, botYaw,  0.20, 0.16, 0.46, 0.05, 0.05, 0.04, [1.0, 1.0, 1.0]);
+        drawCylPart(vp, bot.x, bot.y + hop, bot.z, botYaw, 0, 0.54, 0, 0.07, 0.20, 0.07, [0.34, 0.88, 0.24]);
       }
     }
     for (const b of entities.bolts) {
-      drawBox(vp, b.x, b.y, b.z, 0.25, 0.25, 0.25, [0.2, 0.95, 1.0]);
+      drawSphere(vp, b.x, b.y, b.z, 0.28, 0.28, 0.28, [0.2, 0.95, 1.0]);
     }
     for (const p of entities.particles) {
       drawBox(vp, p.x, p.y, p.z, 0.20, 0.20, 0.20, p.col);
@@ -1778,7 +1874,7 @@
         drawPart(vp, pl.x, pl.y, pl.z, fyaw, 0, 0.40 * s, -0.66 * s, 0.18 * s, 0.05 * s, 0.38 * s, tipCol, -0.14 + sway);
       }
       if (pl.kind === 2) {
-        drawBox(vp, pl.x, pl.y + 0.36 * s, pl.z, 0.22 * s, 0.20 * s, 0.22 * s, [1.0, 0.42, 0.56]);
+        drawSphere(vp, pl.x, pl.y + 0.36 * s, pl.z, 0.24 * s, 0.20 * s, 0.24 * s, [1.0, 0.42, 0.56]);
       }
     }
     // Ambient Drifting Jungle Fireflies / Sunlit Motes
@@ -1786,10 +1882,10 @@
       const mx = m.x + Math.sin(now * 0.0014 + m.phase) * 0.8;
       const my = m.y + Math.sin(now * 0.0021 + m.phase * 1.3) * 0.45;
       const mz = m.z + Math.cos(now * 0.0012 + m.phase) * 0.8;
-      const pulse = 0.08 + 0.04 * Math.sin(now * 0.006 + m.phase);
-      drawBox(vp, mx, my, mz, pulse, pulse, pulse, [0.98, 0.96, 0.42]);
+      const pulse = 0.10 + 0.04 * Math.sin(now * 0.006 + m.phase);
+      drawSphere(vp, mx, my, mz, pulse, pulse, pulse, [0.98, 0.96, 0.42]);
     }
-    // Tall Arched 3D Tropical Palm Trees
+    // Tall Arched 3D Tropical Palm Trees (Cylindrical Curved Trunks + Spherical Coconuts)
     for (const pm of entities.palms) {
       const segs = 5;
       const segH = pm.height / segs;
@@ -1798,63 +1894,63 @@
       const dzL = Math.cos(pm.yaw) * pm.lean;
       for (let s = 0; s < segs; s++) {
         const w = 0.52 - s * 0.05;
-        drawPart(vp, cxp, cyp + segH * 0.5, czp, pm.yaw, 0, 0, 0, w, segH + 0.08, w, s % 2 === 0 ? [0.58, 0.40, 0.22] : [0.50, 0.34, 0.18], pm.lean * 0.6);
+        drawCylPart(vp, cxp, cyp + segH * 0.5, czp, pm.yaw, 0, 0, 0, w, segH + 0.12, w, s % 2 === 0 ? [0.58, 0.40, 0.22] : [0.50, 0.34, 0.18], pm.lean * 0.6);
         cxp += dxL * (s * 0.45);
         czp += dzL * (s * 0.45);
         cyp += segH;
       }
       // Coconuts
-      drawBox(vp, cxp - 0.2, cyp - 0.15, czp + 0.2, 0.26, 0.26, 0.26, [0.42, 0.26, 0.14]);
-      drawBox(vp, cxp + 0.2, cyp - 0.18, czp - 0.15, 0.26, 0.26, 0.26, [0.42, 0.26, 0.14]);
+      drawSphere(vp, cxp - 0.2, cyp - 0.15, czp + 0.2, 0.28, 0.26, 0.28, [0.42, 0.26, 0.14]);
+      drawSphere(vp, cxp + 0.2, cyp - 0.18, czp - 0.15, 0.28, 0.26, 0.28, [0.42, 0.26, 0.14]);
       // 8 Drooping Arched Palm Fronds
       const pSway = Math.sin(now * 0.0018 + pm.yaw) * 0.06;
       for (let f = 0; f < 8; f++) {
         const fyaw = pm.yaw + f * (Math.PI / 4);
-        drawPart(vp, cxp, cyp, czp, fyaw, 0, 0.18, -0.95, 0.48, 0.10, 1.9, [0.18, 0.66, 0.20], -0.22 + pSway);
-        drawPart(vp, cxp, cyp, czp, fyaw, 0, -0.22, -2.2, 0.36, 0.08, 1.4, [0.36, 0.84, 0.22], 0.32 + pSway);
+        drawSpherePart(vp, cxp, cyp, czp, fyaw, 0, 0.18, -0.95, 0.52, 0.12, 1.9, [0.18, 0.66, 0.20], -0.22 + pSway);
+        drawSpherePart(vp, cxp, cyp, czp, fyaw, 0, -0.22, -2.2, 0.40, 0.10, 1.4, [0.36, 0.84, 0.22], 0.32 + pSway);
       }
     }
-    // Natural 3D Rocks & Pebbles with soft ground shadows
+    // Natural Smooth 3D Boulders & Pebbles with soft ground shadows
     for (const rk of entities.rocks) {
-      drawBox(vp, rk.x, rk.y + 0.02, rk.z, rk.sx * 1.15, 0.03, rk.sz * 1.15, [0.16, 0.24, 0.14]);
-      drawBox(vp, rk.x, rk.y + rk.sy * 0.4, rk.z, rk.sx, rk.sy, rk.sz, [0.44, 0.48, 0.46]);
+      drawCyl(vp, rk.x, rk.y + 0.02, rk.z, rk.sx * 1.15, 0.03, rk.sz * 1.15, [0.16, 0.24, 0.14]);
+      drawSphere(vp, rk.x, rk.y + rk.sy * 0.42, rk.z, rk.sx * 1.1, rk.sy * 1.05, rk.sz * 1.1, [0.44, 0.48, 0.46]);
     }
-    // Organic Multi-Cluster 3D Jungle Trees (tapered trunk, root flares, angled branches, tilted rounded canopies & swaying vines)
+    // Organic Multi-Cluster 3D Jungle Trees (cylindrical trunk, root flares, angled branches & lush spherical canopies)
     for (const tr of entities.trees) {
       const th = tr.height;
       const tSway = Math.sin(now * 0.0016 + tr.seed) * 0.06;
-      drawBox(vp, tr.x, tr.y + 0.02, tr.z, 2.4, 0.03, 2.4, [0.14, 0.24, 0.12]);
-      drawPart(vp, tr.x, tr.y + th * 0.65, tr.z, tr.yaw, 0, 0, 0, 0.72, th * 0.75, 0.72, [0.58, 0.38, 0.20]);
+      drawCyl(vp, tr.x, tr.y + 0.02, tr.z, 2.6, 0.03, 2.6, [0.14, 0.24, 0.12]);
+      drawCylPart(vp, tr.x, tr.y + th * 0.52, tr.z, tr.yaw, 0, 0, 0, 0.78, th * 1.04, 0.78, [0.58, 0.38, 0.20]);
       for (let r = 0; r < 4; r++) {
-        drawPart(vp, tr.x, tr.y + 0.45, tr.z, tr.yaw + r * (Math.PI * 0.5), 0, 0, -0.58, 0.38, 0.70, 0.65, [0.52, 0.34, 0.18], 0.38);
+        drawCylPart(vp, tr.x, tr.y + 0.45, tr.z, tr.yaw + r * (Math.PI * 0.5), 0, 0, -0.45, 0.36, 0.85, 0.36, [0.52, 0.34, 0.18], 0.52);
       }
       const topY = tr.y + th;
-      drawPart(vp, tr.x, topY + 0.90, tr.z, tr.yaw, 0, 0, 0, 2.2, 1.35, 2.2, [0.16, 0.62, 0.18], 0.18);
-      drawPart(vp, tr.x, topY + 1.55, tr.z, tr.yaw + 0.65, 0, 0, 0, 1.55, 1.05, 1.55, [0.28, 0.78, 0.22], -0.15);
+      drawSpherePart(vp, tr.x, topY + 0.85, tr.z, tr.yaw, 0, 0, 0, 2.8, 1.8, 2.8, [0.16, 0.62, 0.18]);
+      drawSpherePart(vp, tr.x, topY + 1.65, tr.z, tr.yaw + 0.65, 0, 0, 0, 2.0, 1.4, 2.0, [0.28, 0.78, 0.22]);
       for (let b = 0; b < 4; b++) {
         const byaw = tr.yaw + b * (Math.PI * 0.5) + 0.35;
-        drawPart(vp, tr.x, topY - 0.3, tr.z, byaw, 0, 0, -0.95, 0.28, 0.28, 1.6, [0.54, 0.36, 0.19], -0.45);
-        drawPart(vp, tr.x, topY + 0.35, tr.z, byaw, 0, 0, -1.65, 1.60, 1.05, 1.60, b % 2 === 0 ? [0.22, 0.70, 0.20] : [0.32, 0.80, 0.22], 0.24);
-        drawPart(vp, tr.x, topY + 0.75, tr.z, byaw + 0.3, 0, 0, -1.25, 1.15, 0.85, 1.15, [0.38, 0.86, 0.26], -0.20);
+        drawCylPart(vp, tr.x, topY - 0.3, tr.z, byaw, 0, 0, -0.85, 0.28, 1.5, 0.28, [0.54, 0.36, 0.19], -0.95);
+        drawSpherePart(vp, tr.x, topY + 0.35, tr.z, byaw, 0, 0, -1.65, 2.1, 1.45, 2.1, b % 2 === 0 ? [0.22, 0.70, 0.20] : [0.32, 0.80, 0.22]);
+        drawSpherePart(vp, tr.x, topY + 0.85, tr.z, byaw + 0.3, 0, 0, -1.25, 1.55, 1.15, 1.55, [0.38, 0.86, 0.26]);
         if ((b + tr.seed) % 2 === 0) {
-          drawPart(vp, tr.x, topY - 0.9, tr.z, byaw, 0, 0, -2.0, 0.14, 1.6, 0.14, [0.20, 0.66, 0.20], tSway);
+          drawCylPart(vp, tr.x, topY - 0.9, tr.z, byaw, 0, 0, -2.0, 0.10, 1.7, 0.10, [0.20, 0.66, 0.20], tSway);
         }
       }
     }
-    // Floating Lake Lily Pads & Lotus Flowers
+    // Floating Round Lake Lily Pads & Lotus Flowers
     for (const li of entities.lilies) {
       const lbob = Math.sin(now * 0.0028 + li.phase) * 0.04;
-      drawBox(vp, li.x, li.y + lbob, li.z, 0.78, 0.07, 0.78, [0.22, 0.72, 0.24]);
+      drawCyl(vp, li.x, li.y + lbob, li.z, 0.84, 0.06, 0.84, [0.22, 0.72, 0.24]);
       if (li.hasFlower) {
-        drawBox(vp, li.x, li.y + lbob + 0.12, li.z, 0.24, 0.18, 0.24, [1.0, 0.56, 0.72]);
+        drawSphere(vp, li.x, li.y + lbob + 0.12, li.z, 0.26, 0.20, 0.26, [1.0, 0.56, 0.72]);
       }
     }
     // Pulsing Warm Lantern Glow Halos & Animated Waterfall (Explorer House & Lakeside Dock)
     if (state.universe !== "QUIZ") {
       const gPulse = 0.36 + 0.08 * Math.sin(now * 0.007);
       const cx = WORLD_SIZE / 2, cz = WORLD_SIZE / 2;
-      drawBox(vp, cx + 7.5, 7.6, cz - 0.5, gPulse, gPulse, gPulse, [1.0, 0.86, 0.32]);
-      drawBox(vp, cx - 6.5, 10.6, cz - 4.5, gPulse, gPulse, gPulse, [1.0, 0.86, 0.32]);
+      drawSphere(vp, cx + 7.5, 7.6, cz - 0.5, gPulse, gPulse, gPulse, [1.0, 0.86, 0.32]);
+      drawSphere(vp, cx - 6.5, 10.6, cz - 4.5, gPulse, gPulse, gPulse, [1.0, 0.86, 0.32]);
 
       // Animated Cascading Waterfall into the Lake
       const wfX = cx + 12.6, wfZ = cz - 0.5;
@@ -1862,40 +1958,40 @@
         const drop = ((now * 0.0035 + w * 0.2) % 1.0);
         const wy = 9.8 - drop * 3.8;
         const wCol = w % 2 === 0 ? [0.76, 0.96, 1.0] : [0.22, 0.78, 0.98];
-        drawBox(vp, wfX - drop * 0.4, wy, wfZ + (w % 2 - 0.5) * 0.35, 0.24, 0.95, 0.75, wCol);
+        drawSphere(vp, wfX - drop * 0.4, wy, wfZ + (w % 2 - 0.5) * 0.35, 0.30, 0.95, 0.85, wCol);
       }
       const foam = 0.75 + 0.25 * Math.sin(now * 0.01);
-      drawBox(vp, wfX - 0.45, 6.02, wfZ, foam, 0.14, foam * 1.4, [0.92, 0.98, 1.0]);
+      drawCyl(vp, wfX - 0.45, 6.02, wfZ, foam, 0.14, foam * 1.4, [0.92, 0.98, 1.0]);
     }
-    // Wild Jungle Animals (Deer, Tropical Parrots & Butterflies)
+    // Wild Jungle Animals (Smooth 3D Deer, Tropical Parrots & Butterflies)
     for (const an of entities.animals) {
       if (an.kind === "DEER") {
         const leg = Math.sin(an.phase * 4.5) * 0.40;
         const x = an.x, y = an.y, z = an.z, yw = an.yaw;
         const dCol = [0.78, 0.52, 0.28], dBelly = [0.94, 0.86, 0.72];
-        drawBox(vp, x, y + 0.02, z, 0.75, 0.03, 0.75, [0.14, 0.22, 0.12]);
-        drawPart(vp, x, y, z, yw, -0.14, 0.28, -0.26, 0.08, 0.56, 0.08, dCol, leg);
-        drawPart(vp, x, y, z, yw,  0.14, 0.28, -0.26, 0.08, 0.56, 0.08, dCol, -leg);
-        drawPart(vp, x, y, z, yw, -0.14, 0.28,  0.26, 0.08, 0.56, 0.08, dCol, -leg);
-        drawPart(vp, x, y, z, yw,  0.14, 0.28,  0.26, 0.08, 0.56, 0.08, dCol, leg);
-        drawPart(vp, x, y, z, yw, 0, 0.62, 0, 0.36, 0.32, 0.74, dCol);
-        drawPart(vp, x, y, z, yw, 0, 0.52, 0, 0.32, 0.12, 0.68, dBelly);
-        drawPart(vp, x, y, z, yw, 0, 0.92, -0.34, 0.16, 0.40, 0.16, dCol, 0.25);
-        drawPart(vp, x, y, z, yw, 0, 1.12, -0.44, 0.22, 0.20, 0.32, dCol);
-        drawPart(vp, x, y, z, yw, -0.12, 1.24, -0.38, 0.07, 0.14, 0.06, dCol, -0.3);
-        drawPart(vp, x, y, z, yw,  0.12, 1.24, -0.38, 0.07, 0.14, 0.06, dCol, -0.3);
-        drawPart(vp, x, y, z, yw, 0, 0.72, 0.40, 0.10, 0.14, 0.10, dBelly, 0.4);
+        drawCyl(vp, x, y + 0.02, z, 0.78, 0.03, 0.78, [0.14, 0.22, 0.12]);
+        drawCylPart(vp, x, y, z, yw, -0.14, 0.28, -0.26, 0.08, 0.56, 0.08, dCol, leg);
+        drawCylPart(vp, x, y, z, yw,  0.14, 0.28, -0.26, 0.08, 0.56, 0.08, dCol, -leg);
+        drawCylPart(vp, x, y, z, yw, -0.14, 0.28,  0.26, 0.08, 0.56, 0.08, dCol, -leg);
+        drawCylPart(vp, x, y, z, yw,  0.14, 0.28,  0.26, 0.08, 0.56, 0.08, dCol, leg);
+        drawSpherePart(vp, x, y, z, yw, 0, 0.62, 0, 0.38, 0.34, 0.78, dCol);
+        drawSpherePart(vp, x, y, z, yw, 0, 0.52, 0, 0.32, 0.14, 0.68, dBelly);
+        drawCylPart(vp, x, y, z, yw, 0, 0.92, -0.34, 0.15, 0.42, 0.15, dCol, 0.25);
+        drawSpherePart(vp, x, y, z, yw, 0, 1.12, -0.44, 0.22, 0.20, 0.34, dCol);
+        drawSpherePart(vp, x, y, z, yw, -0.12, 1.24, -0.38, 0.07, 0.15, 0.06, dCol, -0.3);
+        drawSpherePart(vp, x, y, z, yw,  0.12, 1.24, -0.38, 0.07, 0.15, 0.06, dCol, -0.3);
+        drawCylPart(vp, x, y, z, yw, 0, 0.72, 0.40, 0.09, 0.16, 0.09, dBelly, 0.4);
       } else if (an.kind === "PARROT") {
         const flap = Math.sin(now * 0.016 + an.phase) * 0.65;
-        drawPart(vp, an.x, an.y, an.z, an.yaw, 0, 0, 0, 0.18, 0.16, 0.42, [0.95, 0.22, 0.20]);
-        drawPart(vp, an.x, an.y, an.z, an.yaw, 0, 0.04, -0.26, 0.10, 0.08, 0.12, [1.0, 0.84, 0.15]);
-        drawPart(vp, an.x, an.y, an.z, an.yaw, -0.28, flap * 0.1, 0, 0.42, 0.05, 0.22, [0.18, 0.56, 0.96], flap);
-        drawPart(vp, an.x, an.y, an.z, an.yaw,  0.28, flap * 0.1, 0, 0.42, 0.05, 0.22, [0.18, 0.56, 0.96], -flap);
+        drawSpherePart(vp, an.x, an.y, an.z, an.yaw, 0, 0, 0, 0.20, 0.18, 0.44, [0.95, 0.22, 0.20]);
+        drawConePart(vp, an.x, an.y, an.z, an.yaw, 0, 0.04, -0.26, 0.10, 0.14, 0.10, [1.0, 0.84, 0.15], -Math.PI * 0.5);
+        drawSpherePart(vp, an.x, an.y, an.z, an.yaw, -0.28, flap * 0.1, 0, 0.44, 0.05, 0.22, [0.18, 0.56, 0.96], flap);
+        drawSpherePart(vp, an.x, an.y, an.z, an.yaw,  0.28, flap * 0.1, 0, 0.44, 0.05, 0.22, [0.18, 0.56, 0.96], -flap);
       } else if (an.kind === "BUTTERFLY") {
         const flap = Math.sin(now * 0.022 + an.phase) * 0.75;
         const bCol = an.phase % 2 > 1 ? [1.0, 0.56, 0.16] : [0.35, 0.90, 1.0];
-        drawPart(vp, an.x, an.y, an.z, an.yaw, -0.10, 0, 0, 0.16, 0.03, 0.18, bCol, flap);
-        drawPart(vp, an.x, an.y, an.z, an.yaw,  0.10, 0, 0, 0.16, 0.03, 0.18, bCol, -flap);
+        drawSpherePart(vp, an.x, an.y, an.z, an.yaw, -0.10, 0, 0, 0.18, 0.03, 0.20, bCol, flap);
+        drawSpherePart(vp, an.x, an.y, an.z, an.yaw,  0.10, 0, 0, 0.18, 0.03, 0.20, bCol, -flap);
       }
     }
     endBoxBatch();
