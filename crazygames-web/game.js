@@ -962,7 +962,7 @@
       for (let z = 0; z < WORLD_SIZE; z++) {
         for (let x = 0; x < WORLD_SIZE; x++) {
           const isDock = x >= cxW + 4 && x <= cxW + 7 && (z === czW - 1 || z === czW);
-          const isHouse = Math.abs(x - (cxW - 9)) <= 2 && z >= czW - 10 && z <= czW - 5;
+          const isHouse = Math.abs(x - (cxW - 9)) <= 2 && z >= czW - 10 && z <= czW - 4;
           if (isDock || isHouse) continue;
           let topY = -1;
           for (let y = 11; y >= 3; y--) {
@@ -2628,7 +2628,8 @@
       generateWorld(universe);
       ui.lobby.classList.add("hidden");
       ui.hud.classList.remove("hidden");
-      if (state.isTouchDevice) ui.touchControls.classList.remove("hidden");
+      if (state.isTouchDevice || window.innerWidth <= 900) ui.touchControls.classList.remove("hidden");
+      else ui.touchControls.classList.add("hidden");
       window.VsmartCG.clearBanners();
       window.VsmartAudio.startAmbient();
       syncHud();
@@ -2902,9 +2903,21 @@
     document.getElementById("touch-jump").ontouchstart = (e) => { e.preventDefault(); keys["Space"] = true; };
     document.getElementById("touch-jump").ontouchend = () => { keys["Space"] = false; };
     const touchDash = document.getElementById("touch-dash");
-    if (touchDash) touchDash.ontouchstart = (e) => { e.preventDefault(); triggerDash(); };
+    if (touchDash) {
+      touchDash.ontouchstart = (e) => { e.preventDefault(); triggerDash(); };
+      touchDash.onclick = () => triggerDash();
+    }
     document.getElementById("touch-primary").ontouchstart = (e) => { e.preventDefault(); handlePrimaryAction(); };
+    document.getElementById("touch-primary").onclick = () => handlePrimaryAction();
     document.getElementById("touch-secondary").ontouchstart = (e) => { e.preventDefault(); handleSecondaryAction(); };
+    document.getElementById("touch-secondary").onclick = () => handleSecondaryAction();
+
+    window.addEventListener("resize", () => {
+      if (state.screen === "PLAY") {
+        if (state.isTouchDevice || window.innerWidth <= 900) ui.touchControls.classList.remove("hidden");
+        else ui.touchControls.classList.add("hidden");
+      }
+    });
 
     // CrazyGames Ad Pause/Resume Hooks
     window.VsmartCG.onPauseForAd = () => {
@@ -2920,7 +2933,7 @@
   async function boot() {
     await window.VsmartCG.init();
     const devType = window.VsmartCG.getDeviceType();
-    state.isTouchDevice = devType === "mobile" || devType === "tablet";
+    state.isTouchDevice = devType === "mobile" || devType === "tablet" || ("ontouchstart" in window) || (navigator.maxTouchPoints > 0) || window.matchMedia("(pointer: coarse)").matches;
     window.VsmartCG.listenSettings((muteAudio) => {
       window.VsmartAudio.muted = muteAudio;
       const label = `Sound: ${muteAudio ? "OFF" : "ON"}`;
