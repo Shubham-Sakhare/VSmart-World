@@ -75,16 +75,6 @@
     { id: "pet_dragon", name: "Sparky Pet", desc: "Golden companion glow", cost: 180 },
   ];
 
-  const QUIZ_BANK = [
-    { cat: "Math Quest", q: "What is 14 + 19?", opts: ["31", "33", "35", "29"], ans: 1 },
-    { cat: "Science", q: "Which planet is known as the Red Planet?", opts: ["Venus", "Mars", "Jupiter", "Saturn"], ans: 1 },
-    { cat: "Brain Logic", q: "Next in pattern: 2, 6, 12, 20, ?", opts: ["28", "30", "32", "24"], ans: 1 },
-    { cat: "World Quiz", q: "How many continents are on Earth?", opts: ["5", "6", "7", "8"], ans: 2 },
-    { cat: "Math Quest", q: "What is 8 × 7?", opts: ["54", "56", "63", "49"], ans: 1 },
-    { cat: "Science", q: "What gas do plants breathe in?", opts: ["Oxygen", "Nitrogen", "Carbon Dioxide", "Helium"], ans: 2 },
-    { cat: "Game Skill", q: "Which key toggles Build & Play mode?", opts: ["B", "M", "Q", "T"], ans: 0 },
-  ];
-
   const WORLD_SIZE = 48;
   const WORLD_HEIGHT = 24;
   const voxels = new Uint8Array(WORLD_SIZE * WORLD_HEIGHT * WORLD_SIZE);
@@ -320,6 +310,9 @@
   const scratchModel = new Float32Array(16);
   const scratchMvp = new Float32Array(16);
   const scratchVp = new Float32Array(16);
+  const scratchProj = new Float32Array(16);
+  const scratchView = new Float32Array(16);
+  let boxBatchActive = false;
 
   function compileShader(type, src) {
     const s = gl.createShader(type);
@@ -415,7 +408,7 @@
         vec3 edgeDist = min(f, 1.0 - f);
         float minEdge = min(edgeDist.x, min(edgeDist.y, edgeDist.z));
         float bevel = mix(mix(0.86, 1.04, smoothstep(0.0, 0.08, minEdge)), 1.0, uWaterPass);
-        float landGrain = 0.96 + 0.08 * fract(sin(dot(floor(vWorldPos * 4.0), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+        float landGrain = 0.96 + 0.05 * step(0.5, fract((floor(vWorldPos.x * 2.0) + floor(vWorldPos.z * 2.0)) * 0.5));
         float waterGrain = 0.94 + 0.10 * sin(vWorldPos.x * 3.0 + uTime * 2.5);
         float grain = mix(landGrain, waterGrain, uWaterPass);
         vec3 lit = vCol * hemi * bevel * grain + vec3(spec) + uSkyColor * rim;
@@ -524,18 +517,17 @@
   }
 
   // Minimal 4x4 Matrix Math (zero-GC scratch buffer support)
-  function matPerspective(fovRad, aspect, near, far) {
+  function matPerspective(fovRad, aspect, near, far, out = scratchProj) {
     const f = 1.0 / Math.tan(fovRad / 2);
     const nf = 1 / (near - far);
-    return new Float32Array([
-      f / aspect, 0, 0, 0,
-      0, f, 0, 0,
-      0, 0, (far + near) * nf, -1,
-      0, 0, (2 * far * near) * nf, 0,
-    ]);
+    out[0] = f / aspect; out[1] = 0; out[2] = 0;  out[3] = 0;
+    out[4] = 0;          out[5] = f; out[6] = 0;  out[7] = 0;
+    out[8] = 0;          out[9] = 0; out[10] = (far + near) * nf; out[11] = -1;
+    out[12] = 0;         out[13] = 0; out[14] = (2 * far * near) * nf; out[15] = 0;
+    return out;
   }
 
-  function matLookAt(eye, center, up) {
+  function matLookAt(eye, center, up, out = scratchView) {
     let zx = eye[0] - center[0], zy = eye[1] - center[1], zz = eye[2] - center[2];
     let len = Math.hypot(zx, zy, zz) || 1;
     zx /= len; zy /= len; zz /= len;
@@ -547,15 +539,14 @@
     const yx = zy * xz - zz * xy;
     const yy = zz * xx - zx * xz;
     const yz = zx * xy - zy * xx;
-    return new Float32Array([
-      xx, yx, zx, 0,
-      xy, yy, zy, 0,
-      xz, yz, zz, 0,
-      -(xx * eye[0] + xy * eye[1] + xz * eye[2]),
-      -(yx * eye[0] + yy * eye[1] + yz * eye[2]),
-      -(zx * eye[0] + zy * eye[1] + zz * eye[2]),
-      1,
-    ]);
+    out[0] = xx; out[1] = yx; out[2] = zx; out[3] = 0;
+    out[4] = xy; out[5] = yy; out[6] = zy; out[7] = 0;
+    out[8] = xz; out[9] = yz; out[10] = zz; out[11] = 0;
+    out[12] = -(xx * eye[0] + xy * eye[1] + xz * eye[2]);
+    out[13] = -(yx * eye[0] + yy * eye[1] + yz * eye[2]);
+    out[14] = -(zx * eye[0] + zy * eye[1] + zz * eye[2]);
+    out[15] = 1;
+    return out;
   }
 
   function matMul(a, b, out = new Float32Array(16)) {
@@ -571,23 +562,38 @@
     return out;
   }
 
+  function beginBoxBatch() {
+    if (boxBatchActive) return;
+    boxBatchActive = true;
+    gl.bindBuffer(gl.ARRAY_BUFFER, boxVbo);
+    gl.disableVertexAttribArray(aCol);
+    gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 36, 0);
+    gl.vertexAttribPointer(aNorm, 3, gl.FLOAT, false, 36, 24);
+  }
+
+  function endBoxBatch() {
+    if (!boxBatchActive) return;
+    boxBatchActive = false;
+    gl.enableVertexAttribArray(aCol);
+  }
+
   function drawBox(vp, x, y, z, sx, sy, sz, col) {
+    const autoBatch = !boxBatchActive;
+    if (autoBatch) beginBoxBatch();
     scratchModel[0] = sx; scratchModel[1] = 0;  scratchModel[2] = 0;  scratchModel[3] = 0;
     scratchModel[4] = 0;  scratchModel[5] = sy; scratchModel[6] = 0;  scratchModel[7] = 0;
     scratchModel[8] = 0;  scratchModel[9] = 0;  scratchModel[10] = sz; scratchModel[11] = 0;
     scratchModel[12] = x; scratchModel[13] = y; scratchModel[14] = z; scratchModel[15] = 1;
     matMul(vp, scratchModel, scratchMvp);
     gl.uniformMatrix4fv(uMvp, false, scratchMvp);
-    gl.bindBuffer(gl.ARRAY_BUFFER, boxVbo);
-    gl.disableVertexAttribArray(aCol);
     gl.vertexAttrib3f(aCol, col[0], col[1], col[2]);
-    gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 36, 0);
-    gl.vertexAttribPointer(aNorm, 3, gl.FLOAT, false, 36, 24);
     gl.drawArrays(gl.TRIANGLES, 0, boxVertCount);
-    gl.enableVertexAttribArray(aCol);
+    if (autoBatch) endBoxBatch();
   }
 
   function drawPart(vp, px, py, pz, yaw, ox, oy, oz, sx, sy, sz, col, pitch = 0) {
+    const autoBatch = !boxBatchActive;
+    if (autoBatch) beginBoxBatch();
     const cy = Math.cos(-yaw), syY = Math.sin(-yaw);
     const cp = Math.cos(pitch), sp = Math.sin(pitch);
     const wx = px + ox * cy + oz * syY;
@@ -599,13 +605,9 @@
     scratchModel[12] = wx;      scratchModel[13] = wy;      scratchModel[14] = wz;            scratchModel[15] = 1;
     matMul(vp, scratchModel, scratchMvp);
     gl.uniformMatrix4fv(uMvp, false, scratchMvp);
-    gl.bindBuffer(gl.ARRAY_BUFFER, boxVbo);
-    gl.disableVertexAttribArray(aCol);
     gl.vertexAttrib3f(aCol, col[0], col[1], col[2]);
-    gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 36, 0);
-    gl.vertexAttribPointer(aNorm, 3, gl.FLOAT, false, 36, 24);
     gl.drawArrays(gl.TRIANGLES, 0, boxVertCount);
-    gl.enableVertexAttribArray(aCol);
+    if (autoBatch) endBoxBatch();
   }
 
   // --- Raycast for Build / Break ---
@@ -1003,7 +1005,8 @@
     update(dt);
 
     if (!gl || gl.isContextLost()) return;
-    const dpr = state.isTouchDevice ? 1.0 : Math.min(window.devicePixelRatio || 1, 1.75);
+    const maxDpr = state.fps < 30 ? 1.0 : 1.25;
+    const dpr = state.isTouchDevice ? 1.0 : Math.min(window.devicePixelRatio || 1, maxDpr);
     const targetW = Math.max(1, Math.floor(window.innerWidth * dpr));
     const targetH = Math.max(1, Math.floor(window.innerHeight * dpr));
     if (canvas.width !== targetW || canvas.height !== targetH) {
@@ -1081,15 +1084,16 @@
     gl.uniform1f(uTime, now * 0.001);
     gl.uniformMatrix4fv(uMvp, false, vp);
 
-    // Sky Sun/Moon Orb, Night Starfield & Drifting Voxel Clouds
+    // Sky Sun/Moon Orb, Night Starfield & Drifting Voxel Clouds (batched)
+    beginBoxBatch();
     const orbCol = state.timeOfDay === "NIGHT" ? [0.88, 0.92, 1.0] : (state.timeOfDay === "SUNSET" ? [1.0, 0.55, 0.25] : [1.0, 0.94, 0.55]);
     drawBox(vp, WORLD_SIZE * 0.5 + pal.sun[0] * 35, 32, WORLD_SIZE * 0.5 + pal.sun[2] * 35, 4.0, 4.0, 4.0, orbCol);
     if (state.timeOfDay === "NIGHT") {
-      for (let st = 0; st < 18; st++) {
-        const sx = ((st * 19) % 56) - 4;
-        const sz = ((st * 23) % 56) - 4;
-        const tw = 0.22 + 0.12 * Math.sin(now * 0.004 + st);
-        drawBox(vp, sx, 30 + (st % 5), sz, tw, tw, tw, [0.95, 0.97, 1.0]);
+      for (let st = 0; st < 8; st++) {
+        const sx = ((st * 19) % 52) - 2;
+        const sz = ((st * 23) % 52) - 2;
+        const tw = 0.25 + 0.12 * Math.sin(now * 0.004 + st);
+        drawBox(vp, sx, 30 + (st % 4), sz, tw, tw, tw, [0.95, 0.97, 1.0]);
       }
     }
     const cloudCol = state.timeOfDay === "NIGHT" ? [0.22, 0.28, 0.42] : [0.96, 0.98, 1.0];
@@ -1098,6 +1102,7 @@
       const cz = 8 + c * 9;
       drawBox(vp, cx, 23 + (c % 2), cz, 5.5, 1.0, 3.2, cloudCol);
     }
+    endBoxBatch();
 
     // Opaque World
     gl.uniformMatrix4fv(uMvp, false, vp);
@@ -1124,6 +1129,7 @@
       gl.uniform1f(uAlpha, 1.0);
       gl.uniform1f(uWaterPass, 0.0);
     }
+    beginBoxBatch();
 
     // Build Mode Target Block Highlight
     if (state.screen === "PLAY" && state.buildMode) {
@@ -1261,6 +1267,7 @@
     for (const p of entities.particles) {
       drawBox(vp, p.x, p.y, p.z, 0.20, 0.20, 0.20, p.col);
     }
+    endBoxBatch();
 
     if (state.screen === "PLAY" && now - lastMinimapMs >= 80) {
       lastMinimapMs = now;
