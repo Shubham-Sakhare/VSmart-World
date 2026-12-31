@@ -131,6 +131,7 @@
     bolts: [],
     particles: [],
     plants: [],
+    motes: [],
   };
 
   const keys = {};
@@ -224,6 +225,7 @@
     entities.bolts = [];
     entities.particles = [];
     entities.plants = [];
+    entities.motes = [];
 
     const isQuiz = universe === "QUIZ";
     const cx = WORLD_SIZE / 2;
@@ -300,7 +302,7 @@
       setBlock(rx, gy + 2, rz, isQuiz ? 4 : 8);
     }
 
-    // Lush Multi-Layer Tropical Jungle Trees with Hanging Vines
+    // Lush Multi-Layer Tropical Jungle Trees with Root Buttresses & Hanging Vines
     const treeSpots = [
       [12, 12], [18, 10], [36, 11], [44, 14],
       [10, 24], [14, 38], [22, 44], [34, 42],
@@ -312,6 +314,14 @@
       const ty = getGroundY(tx, tz) - 1;
       if (getBlock(tx, ty, tz) === 7 || ty < 4) continue;
       const trunkH = 4 + (i % 3);
+      // Root buttresses
+      if (i % 2 === 0) {
+        setBlock(tx + 1, ty + 1, tz, 10);
+        setBlock(tx - 1, ty + 1, tz, 10);
+      } else {
+        setBlock(tx, ty + 1, tz + 1, 10);
+        setBlock(tx, ty + 1, tz - 1, 10);
+      }
       for (let h = 1; h <= trunkH; h++) setBlock(tx, ty + h, tz, 10);
       const topY = ty + trunkH;
       for (let lx = -2; lx <= 2; lx++) {
@@ -335,11 +345,11 @@
       }
     }
 
-    // Tropical Ground Palm & Fern Clusters
+    // Tropical Ground Palm, Fern & Flowering Bush Clusters
     if (!isQuiz) {
-      for (let i = 0; i < 24; i++) {
-        const ang = (i / 24) * Math.PI * 2 + (i % 3) * 0.17;
-        const r = 6.5 + (i % 4) * 4.2;
+      for (let i = 0; i < 36; i++) {
+        const ang = (i / 36) * Math.PI * 2 + (i % 5) * 0.13;
+        const r = 6.2 + (i % 5) * 3.6;
         const px = Math.max(4, Math.min(WORLD_SIZE - 5, cx + Math.cos(ang) * r));
         const pz = Math.max(4, Math.min(WORLD_SIZE - 5, cz + Math.sin(ang) * r));
         const gy = getGroundY(px, pz);
@@ -349,10 +359,18 @@
           y: gy,
           z: pz,
           rot: i * 1.1,
-          scale: 0.75 + (i % 3) * 0.22,
-          kind: i % 2,
+          scale: 0.80 + (i % 3) * 0.25,
+          kind: i % 3,
         });
       }
+    }
+
+    // Ambient Drifting Jungle Fireflies / Sunlit Motes
+    for (let i = 0; i < 28; i++) {
+      const mx = 6 + ((i * 17) % (WORLD_SIZE - 12));
+      const mz = 6 + ((i * 23) % (WORLD_SIZE - 12));
+      const my = getGroundY(mx, mz) + 1.2 + (i % 4) * 0.9;
+      entities.motes.push({ x: mx, y: my, z: mz, phase: i * 0.9 });
     }
 
     // Ground-snapped Stars
@@ -509,27 +527,51 @@
       varying vec3 vNorm;
       varying vec3 vWorldPos;
       varying float vDepth;
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+
       void main() {
         vec3 N = normalize(vNorm);
         vec3 L = normalize(uSunDir);
         vec3 V = normalize(uCamPos - vWorldPos);
         vec3 H = normalize(L + V);
+
         float diff = max(dot(N, L), 0.0);
-        float hemi = 0.44 + 0.56 * diff;
-        float specPow = mix(28.0, 48.0, uWaterPass);
-        float specAmt = mix(0.22, 0.45, uWaterPass);
+        float skyBounce = 0.5 + 0.5 * N.y;
+        vec3 ambient = mix(vec3(0.22, 0.30, 0.24), uSkyColor * 0.52, skyBounce);
+        vec3 sunLight = vec3(1.06, 1.00, 0.86) * diff * 0.72;
+        vec3 lightMix = ambient + sunLight;
+
+        float specPow = mix(24.0, 64.0, uWaterPass);
+        float specAmt = mix(0.16, 0.65, uWaterPass);
         float spec = pow(max(dot(N, H), 0.001), specPow) * specAmt;
-        float rim = pow(max(1.0 - max(dot(N, V), 0.0), 0.001), 3.0) * 0.20;
+        float fresnel = pow(max(1.0 - max(dot(N, V), 0.0), 0.001), 3.2);
+        float rim = fresnel * mix(0.18, 0.45, uWaterPass);
+
         vec3 f = fract(vWorldPos);
         vec3 edgeDist = min(f, 1.0 - f);
         float minEdge = min(edgeDist.x, min(edgeDist.y, edgeDist.z));
-        float bevel = mix(mix(0.86, 1.04, smoothstep(0.0, 0.08, minEdge)), 1.0, uWaterPass);
-        float landGrain = 0.96 + 0.05 * step(0.5, fract((floor(vWorldPos.x * 2.0) + floor(vWorldPos.z * 2.0)) * 0.5));
-        float waterGrain = 0.94 + 0.10 * sin(vWorldPos.x * 3.0 + uTime * 2.5);
+        float bevel = mix(mix(0.78, 1.05, smoothstep(0.0, 0.11, minEdge)), 1.0, uWaterPass);
+
+        float n1 = hash21(floor(vWorldPos.xz * 4.0) + floor(vWorldPos.y * 4.0) * 1.7);
+        float n2 = hash21(floor(vWorldPos.xz * 8.0) + floor(vWorldPos.y * 8.0) * 3.1);
+        float landGrain = 0.90 + 0.10 * n1 + 0.06 * n2;
+        float ripple = sin(vWorldPos.x * 3.4 + uTime * 2.6) * cos(vWorldPos.z * 3.0 - uTime * 2.1);
+        float waterGrain = 0.92 + 0.14 * ripple;
         float grain = mix(landGrain, waterGrain, uWaterPass);
-        vec3 lit = vCol * hemi * bevel * grain + vec3(spec) + uSkyColor * rim;
-        float fog = clamp((vDepth - 18.0) / 44.0, 0.0, 0.85);
-        gl_FragColor = vec4(mix(lit, uSkyColor, fog), uAlpha);
+
+        float heightTint = clamp(0.88 + (vWorldPos.y - 5.0) * 0.025, 0.85, 1.12);
+        vec3 baseCol = vCol * grain * bevel * heightTint;
+        vec3 lit = baseCol * lightMix + vec3(1.0, 0.96, 0.84) * spec + uSkyColor * rim;
+
+        float fog = clamp((vDepth - 16.0) / 42.0, 0.0, 0.88);
+        float sunGlow = pow(max(dot(-V, L), 0.0), 4.0) * 0.28;
+        vec3 fogCol = uSkyColor + vec3(0.24, 0.20, 0.08) * sunGlow;
+        gl_FragColor = vec4(mix(lit, fogCol, fog), uAlpha);
       }
     `;
     program = gl.createProgram();
@@ -1408,17 +1450,29 @@
     for (const p of entities.particles) {
       drawBox(vp, p.x, p.y, p.z, 0.20, 0.20, 0.20, p.col);
     }
-    // Tropical Palm & Fern Leaf Clusters
+    // Lush 6-Frond Tropical Palm, Fern & Flowering Bush Clusters
     for (const pl of entities.plants) {
       const sway = Math.sin(now * 0.0022 + pl.rot) * 0.07;
-      const frondCol = pl.kind === 0 ? [0.24, 0.78, 0.18] : [0.14, 0.56, 0.28];
-      const tipCol = pl.kind === 0 ? [0.46, 0.88, 0.24] : [0.22, 0.68, 0.34];
+      const frondCol = pl.kind === 0 ? [0.24, 0.78, 0.18] : (pl.kind === 1 ? [0.14, 0.56, 0.28] : [0.20, 0.68, 0.22]);
+      const tipCol = pl.kind === 0 ? [0.48, 0.90, 0.24] : (pl.kind === 1 ? [0.26, 0.72, 0.36] : [0.36, 0.82, 0.28]);
       const s = pl.scale;
-      for (let f = 0; f < 4; f++) {
-        const fyaw = pl.rot + f * (Math.PI * 0.5);
-        drawPart(vp, pl.x, pl.y, pl.z, fyaw, 0, 0.22 * s, -0.34 * s, 0.22 * s, 0.07 * s, 0.72 * s, frondCol, -0.45 + sway);
-        drawPart(vp, pl.x, pl.y, pl.z, fyaw, 0, 0.36 * s, -0.62 * s, 0.16 * s, 0.05 * s, 0.34 * s, tipCol, -0.15 + sway);
+      drawBox(vp, pl.x, pl.y + 0.12 * s, pl.z, 0.18 * s, 0.26 * s, 0.18 * s, [0.48, 0.34, 0.18]);
+      for (let f = 0; f < 6; f++) {
+        const fyaw = pl.rot + f * (Math.PI / 3);
+        drawPart(vp, pl.x, pl.y, pl.z, fyaw, 0, 0.26 * s, -0.36 * s, 0.24 * s, 0.07 * s, 0.76 * s, frondCol, -0.42 + sway);
+        drawPart(vp, pl.x, pl.y, pl.z, fyaw, 0, 0.40 * s, -0.66 * s, 0.18 * s, 0.05 * s, 0.38 * s, tipCol, -0.14 + sway);
       }
+      if (pl.kind === 2) {
+        drawBox(vp, pl.x, pl.y + 0.36 * s, pl.z, 0.22 * s, 0.20 * s, 0.22 * s, [1.0, 0.42, 0.56]);
+      }
+    }
+    // Ambient Drifting Jungle Fireflies / Sunlit Motes
+    for (const m of entities.motes) {
+      const mx = m.x + Math.sin(now * 0.0014 + m.phase) * 0.8;
+      const my = m.y + Math.sin(now * 0.0021 + m.phase * 1.3) * 0.45;
+      const mz = m.z + Math.cos(now * 0.0012 + m.phase) * 0.8;
+      const pulse = 0.08 + 0.04 * Math.sin(now * 0.006 + m.phase);
+      drawBox(vp, mx, my, mz, pulse, pulse, pulse, [0.98, 0.96, 0.42]);
     }
     endBoxBatch();
 
