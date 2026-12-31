@@ -563,7 +563,9 @@
       varying float vY;
       void main() {
         float t = smoothstep(0.05, 0.92, vY);
-        gl_FragColor = vec4(mix(uSkyHorizon, uSkyTop, t), 1.0);
+        vec3 baseSky = mix(uSkyHorizon, uSkyTop, t);
+        float horizonGlow = smoothstep(0.28, 0.02, vY) * 0.14;
+        gl_FragColor = vec4(baseSky + vec3(0.18, 0.20, 0.12) * horizonGlow, 1.0);
       }
     `;
     skyProgram = gl.createProgram();
@@ -577,7 +579,7 @@
     gl.bindBuffer(gl.ARRAY_BUFFER, skyQuadVbo);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, -1,1, 1,-1, 1,1]), gl.STATIC_DRAW);
 
-    // Main 3D world & character shader with hemisphere fill, specular, rim light, bevel, grain & water wave
+    // Main 3D world & character shader with hemisphere fill, specular, rim light, caustics & sun mist
     const vs = `
       precision mediump float;
       attribute vec3 aPos;
@@ -630,14 +632,14 @@
         float diff = max(dot(N, L), 0.0);
         float skyBounce = 0.5 + 0.5 * N.y;
         vec3 ambient = mix(vec3(0.22, 0.30, 0.24), uSkyColor * 0.52, skyBounce);
-        vec3 sunLight = vec3(1.06, 1.00, 0.86) * diff * 0.72;
+        vec3 sunLight = vec3(1.08, 1.02, 0.86) * diff * 0.74;
         vec3 lightMix = ambient + sunLight;
 
-        float specPow = mix(24.0, 64.0, uWaterPass);
-        float specAmt = mix(0.16, 0.65, uWaterPass);
+        float specPow = mix(24.0, 72.0, uWaterPass);
+        float specAmt = mix(0.16, 0.78, uWaterPass);
         float spec = pow(max(dot(N, H), 0.001), specPow) * specAmt;
-        float fresnel = pow(max(1.0 - max(dot(N, V), 0.0), 0.001), 3.2);
-        float rim = fresnel * mix(0.18, 0.45, uWaterPass);
+        float fresnel = pow(max(1.0 - max(dot(N, V), 0.0), 0.001), 3.0);
+        float rim = fresnel * mix(0.18, 0.65, uWaterPass);
 
         vec3 f = fract(vWorldPos);
         vec3 edgeDist = min(f, 1.0 - f);
@@ -648,12 +650,13 @@
         float n2 = hash21(floor(vWorldPos.xz * 6.0) + floor(vWorldPos.y * 6.0) * 3.1);
         float landGrain = 0.92 + 0.08 * n1 + 0.05 * n2;
         float ripple = sin(vWorldPos.x * 3.4 + uTime * 2.6) * cos(vWorldPos.z * 3.0 - uTime * 2.1);
+        float caustic = smoothstep(0.30, 0.95, abs(sin(vWorldPos.x * 2.2 + uTime * 1.6) * cos(vWorldPos.z * 2.2 - uTime * 1.4))) * 0.24 * uWaterPass;
         float waterGrain = 0.92 + 0.14 * ripple;
         float grain = mix(landGrain, waterGrain, uWaterPass);
 
-        float heightTint = clamp(0.88 + (vWorldPos.y - 5.0) * 0.025, 0.85, 1.12);
+        float heightTint = clamp(0.88 + (vWorldPos.y - 5.0) * 0.025, 0.86, 1.12);
         vec3 baseCol = vCol * grain * bevel * heightTint;
-        vec3 lit = baseCol * lightMix + vec3(1.0, 0.96, 0.84) * spec + uSkyColor * rim;
+        vec3 lit = baseCol * lightMix + vec3(1.0, 0.96, 0.84) * (spec + caustic) + uSkyColor * rim;
 
         float fog = clamp((vDepth - 22.0) / 48.0, 0.0, 0.85);
         float sunGlow = pow(max(dot(-V, L), 0.0), 4.0) * 0.25;
@@ -1626,29 +1629,30 @@
         drawPart(vp, cxp, cyp, czp, fyaw, 0, -0.22, -2.2, 0.36, 0.08, 1.4, [0.36, 0.84, 0.22], 0.32 + pSway);
       }
     }
-    // Natural 3D Rocks & Pebbles
+    // Natural 3D Rocks & Pebbles with soft ground shadows
     for (const rk of entities.rocks) {
+      drawBox(vp, rk.x, rk.y + 0.02, rk.z, rk.sx * 1.15, 0.03, rk.sz * 1.15, [0.16, 0.24, 0.14]);
       drawBox(vp, rk.x, rk.y + rk.sy * 0.4, rk.z, rk.sx, rk.sy, rk.sz, [0.44, 0.48, 0.46]);
     }
-    // Organic Multi-Cluster 3D Jungle Trees (tapered trunk, root flares, angled branches & swaying vines)
+    // Organic Multi-Cluster 3D Jungle Trees (tapered trunk, root flares, angled branches, tilted rounded canopies & swaying vines)
     for (const tr of entities.trees) {
       const th = tr.height;
       const tSway = Math.sin(now * 0.0016 + tr.seed) * 0.06;
-      // Upper tapered trunk + 4 root flares
+      drawBox(vp, tr.x, tr.y + 0.02, tr.z, 2.4, 0.03, 2.4, [0.14, 0.24, 0.12]);
       drawPart(vp, tr.x, tr.y + th * 0.65, tr.z, tr.yaw, 0, 0, 0, 0.72, th * 0.75, 0.72, [0.58, 0.38, 0.20]);
       for (let r = 0; r < 4; r++) {
         drawPart(vp, tr.x, tr.y + 0.45, tr.z, tr.yaw + r * (Math.PI * 0.5), 0, 0, -0.58, 0.38, 0.70, 0.65, [0.52, 0.34, 0.18], 0.38);
       }
-      // 4 angled branches + layered organic foliage clusters + hanging vines
       const topY = tr.y + th;
-      drawPart(vp, tr.x, topY + 0.85, tr.z, tr.yaw, 0, 0, 0, 2.7, 1.5, 2.7, [0.16, 0.62, 0.18]);
-      drawPart(vp, tr.x, topY + 1.65, tr.z, tr.yaw + 0.5, 0, 0, 0, 1.8, 1.1, 1.8, [0.28, 0.76, 0.22]);
+      drawPart(vp, tr.x, topY + 0.90, tr.z, tr.yaw, 0, 0, 0, 2.2, 1.35, 2.2, [0.16, 0.62, 0.18], 0.18);
+      drawPart(vp, tr.x, topY + 1.55, tr.z, tr.yaw + 0.65, 0, 0, 0, 1.55, 1.05, 1.55, [0.28, 0.78, 0.22], -0.15);
       for (let b = 0; b < 4; b++) {
         const byaw = tr.yaw + b * (Math.PI * 0.5) + 0.35;
         drawPart(vp, tr.x, topY - 0.3, tr.z, byaw, 0, 0, -0.95, 0.28, 0.28, 1.6, [0.54, 0.36, 0.19], -0.45);
-        drawPart(vp, tr.x, topY + 0.35, tr.z, byaw, 0, 0, -1.75, 1.75, 1.15, 1.75, b % 2 === 0 ? [0.22, 0.70, 0.20] : [0.32, 0.80, 0.22]);
+        drawPart(vp, tr.x, topY + 0.35, tr.z, byaw, 0, 0, -1.65, 1.60, 1.05, 1.60, b % 2 === 0 ? [0.22, 0.70, 0.20] : [0.32, 0.80, 0.22], 0.24);
+        drawPart(vp, tr.x, topY + 0.75, tr.z, byaw + 0.3, 0, 0, -1.25, 1.15, 0.85, 1.15, [0.38, 0.86, 0.26], -0.20);
         if ((b + tr.seed) % 2 === 0) {
-          drawPart(vp, tr.x, topY - 0.9, tr.z, byaw, 0, 0, -2.1, 0.14, 1.6, 0.14, [0.20, 0.66, 0.20], tSway);
+          drawPart(vp, tr.x, topY - 0.9, tr.z, byaw, 0, 0, -2.0, 0.14, 1.6, 0.14, [0.20, 0.66, 0.20], tSway);
         }
       }
     }
@@ -1659,6 +1663,13 @@
       if (li.hasFlower) {
         drawBox(vp, li.x, li.y + lbob + 0.12, li.z, 0.24, 0.18, 0.24, [1.0, 0.56, 0.72]);
       }
+    }
+    // Pulsing Warm Lantern Glow Halos (Explorer House & Lakeside Dock)
+    if (state.universe !== "QUIZ") {
+      const gPulse = 0.36 + 0.08 * Math.sin(now * 0.007);
+      const cx = WORLD_SIZE / 2, cz = WORLD_SIZE / 2;
+      drawBox(vp, cx + 7.5, 7.6, cz - 0.5, gPulse, gPulse, gPulse, [1.0, 0.86, 0.32]);
+      drawBox(vp, cx - 6.5, 10.6, cz - 4.5, gPulse, gPulse, gPulse, [1.0, 0.86, 0.32]);
     }
     endBoxBatch();
 
