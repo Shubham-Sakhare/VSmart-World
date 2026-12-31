@@ -16,6 +16,8 @@
     shop: document.getElementById("shop-modal"),
     gameover: document.getElementById("gameover-modal"),
     goWave: document.getElementById("go-wave"),
+    lobbyPlayer: document.getElementById("lobby-player"),
+    lobbyUsername: document.getElementById("lobby-username"),
     lobbyCoins: document.getElementById("lobby-coins"),
     lobbyStars: document.getElementById("lobby-stars"),
     lobbyLevel: document.getElementById("lobby-level"),
@@ -696,13 +698,57 @@
     return id !== 0 && id !== 7;
   }
 
+  const prevPadBtns = {};
+  let padJumpHeld = false;
+
+  function pollGamepad(dt) {
+    if (!navigator.getGamepads) return { mx: 0, mz: 0 };
+    const pads = navigator.getGamepads();
+    const gp = pads && (pads[0] || pads[1] || pads[2] || pads[3]);
+    if (!gp) { padJumpHeld = false; return { mx: 0, mz: 0 }; }
+
+    const dz = (v) => (Math.abs(v) < 0.18 ? 0 : v);
+    let mx = dz(gp.axes[0] || 0);
+    let mz = dz(gp.axes[1] || 0);
+    if (gp.buttons[12]?.pressed) mz -= 1; // D-Pad Up
+    if (gp.buttons[13]?.pressed) mz += 1; // D-Pad Down
+    if (gp.buttons[14]?.pressed) mx -= 1; // D-Pad Left
+    if (gp.buttons[15]?.pressed) mx += 1; // D-Pad Right
+
+    const rx = dz(gp.axes[2] || 0);
+    const ry = dz(gp.axes[3] || 0);
+    if (rx !== 0 || ry !== 0) {
+      player.yaw += rx * 2.4 * dt;
+      player.pitch = Math.max(-1.2, Math.min(1.2, player.pitch + ry * 1.8 * dt));
+    }
+
+    padJumpHeld = !!gp.buttons[0]?.pressed; // A / Cross
+
+    const edge = (idx) => {
+      const nowPressed = !!gp.buttons[idx]?.pressed;
+      const was = !!prevPadBtns[idx];
+      prevPadBtns[idx] = nowPressed;
+      return nowPressed && !was;
+    };
+
+    if (edge(2) || edge(7)) handlePrimaryAction();   // X / RT -> Shoot or Break
+    if (edge(3) || edge(6)) handleSecondaryAction(); // Y / LT -> Place or Open Box
+    if (edge(1)) { state.buildMode = !state.buildMode; syncHud(); } // B -> Toggle Mode
+    if (edge(4)) { state.selectedSlot = (state.selectedSlot + 7) % 8; renderHotbar(); } // LB
+    if (edge(5)) { state.selectedSlot = (state.selectedSlot + 1) % 8; renderHotbar(); } // RB
+    if (edge(9)) { document.getElementById("btn-pause").click(); } // Start -> Pause
+
+    return { mx, mz };
+  }
+
   function update(dt) {
     if (state.screen !== "PLAY" || state.paused || state.adPaused) return;
 
+    const pad = pollGamepad(dt);
     const baseSpeed = state.owned.boots_speed ? 9.5 : 7.0;
     const speed = keys["ShiftLeft"] ? baseSpeed * 1.4 : baseSpeed;
-    let mx = touchInput.moveX;
-    let mz = touchInput.moveZ;
+    let mx = touchInput.moveX + pad.mx;
+    let mz = touchInput.moveZ + pad.mz;
     if (keys["KeyW"] || keys["ArrowUp"]) mz -= 1;
     if (keys["KeyS"] || keys["ArrowDown"]) mz += 1;
     if (keys["KeyA"] || keys["ArrowLeft"]) mx -= 1;
@@ -745,7 +791,7 @@
 
     if (state.flyMode) {
       player.vy = 0;
-      if (keys["Space"]) player.vy = 6.5;
+      if (keys["Space"] || padJumpHeld) player.vy = 6.5;
       if (keys["KeyC"]) player.vy = -6.5;
       player.y += player.vy * dt;
     } else {
@@ -762,7 +808,7 @@
         player.y = ny;
         player.onGround = false;
       }
-      if (keys["Space"] && player.onGround) {
+      if ((keys["Space"] || padJumpHeld) && player.onGround) {
         player.vy = 8.4;
         player.onGround = false;
         window.VsmartAudio.playJump();
@@ -1510,23 +1556,31 @@
       syncHud();
     };
 
-    // Desktop Mouse & Pointer Lock
+    // Desktop Mouse, Pointer Lock, Drag-Look Fallback & Scroll Wheel
+    let mouseDragLook = false;
     canvas.addEventListener("mousedown", (e) => {
       if (state.screen !== "PLAY" || state.paused || state.adPaused) return;
+      if (e.button === 0) mouseDragLook = true;
       if (!state.isTouchDevice && document.pointerLockElement !== canvas) {
         canvas.requestPointerLock?.();
-        return;
       }
       if (e.button === 0) handlePrimaryAction();
       if (e.button === 2) handleSecondaryAction();
     });
+    window.addEventListener("mouseup", () => { mouseDragLook = false; });
     canvas.addEventListener("contextmenu", (e) => e.preventDefault());
     window.addEventListener("mousemove", (e) => {
-      if (document.pointerLockElement === canvas && state.screen === "PLAY" && !state.paused) {
+      if (state.screen === "PLAY" && !state.paused && (document.pointerLockElement === canvas || mouseDragLook)) {
         player.yaw += e.movementX * 0.0025;
         player.pitch = Math.max(-1.2, Math.min(1.2, player.pitch + e.movementY * 0.0025));
       }
     });
+    canvas.addEventListener("wheel", (e) => {
+      if (state.screen !== "PLAY" || state.paused) return;
+      e.preventDefault();
+      state.selectedSlot = (state.selectedSlot + (e.deltaY > 0 ? 1 : 7)) % 8;
+      renderHotbar();
+    }, { passive: false });
 
     // Keyboard
     window.addEventListener("keydown", (e) => {
@@ -1534,6 +1588,9 @@
       if (state.screen !== "PLAY") return;
       if (e.code === "KeyB") { state.buildMode = !state.buildMode; syncHud(); }
       if (e.code === "KeyF") { state.flyMode = !state.flyMode; syncHud(); }
+      if (e.code === "KeyV") { state.firstPerson = !state.firstPerson; syncHud(); }
+      if (e.code === "KeyT") { ui.btnTime.click(); }
+      if (e.code === "KeyM") { toggleMute(); }
       if (e.code === "KeyE") handleSecondaryAction();
       if (e.code === "KeyZ") {
         const u = undoStack.pop();
@@ -1548,6 +1605,7 @@
       }
     });
     window.addEventListener("keyup", (e) => { keys[e.code] = false; });
+    window.addEventListener("gamepadconnected", () => { showToast("Controller / Remote Connected!"); });
 
     // Mobile Touch Joystick & Look
     const jZone = document.getElementById("joystick-zone");
@@ -1598,6 +1656,18 @@
     await window.VsmartCG.init();
     const devType = window.VsmartCG.getDeviceType();
     state.isTouchDevice = devType === "mobile" || devType === "tablet";
+    window.VsmartCG.listenSettings((muteAudio) => {
+      window.VsmartAudio.muted = muteAudio;
+      const label = `Sound: ${muteAudio ? "OFF" : "ON"}`;
+      ui.btnHudMute.textContent = label;
+      ui.btnLobbyMute.textContent = label;
+    });
+    window.VsmartCG.getUsername().then((name) => {
+      if (name) {
+        ui.lobbyUsername.textContent = name;
+        ui.lobbyPlayer.classList.remove("hidden");
+      }
+    });
     ui.loadingFill.style.width = "65%";
     loadSave();
     initGL();

@@ -40,6 +40,28 @@
       return "desktop";
     },
 
+    async getUsername() {
+      try {
+        if (this.sdkAvailable && global.CrazyGames.SDK.user?.isUserAccountAvailable) {
+          const user = await global.CrazyGames.SDK.user.getUser();
+          if (user && user.username) return user.username;
+        }
+      } catch (_) {}
+      return null;
+    },
+
+    listenSettings(onMuteChanged) {
+      try {
+        if (this.sdkAvailable && global.CrazyGames.SDK.game?.addSettingsChangeListener) {
+          global.CrazyGames.SDK.game.addSettingsChangeListener((settings) => {
+            if (typeof settings?.muteAudio === "boolean" && typeof onMuteChanged === "function") {
+              onMuteChanged(settings.muteAudio);
+            }
+          });
+        }
+      } catch (_) {}
+    },
+
     loadingStop() {
       try {
         if (this.sdkAvailable) {
