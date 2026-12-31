@@ -57,19 +57,19 @@
     btnQuizClose: document.getElementById("btn-quiz-close"),
   };
 
-  // Block palette matching Vsmart World
+  // Block palette matching Vsmart World (Tropical Jungle Edition)
   const BLOCKS = [
-    { id: 1, name: "Grass", color: [0.30, 0.75, 0.34] },
-    { id: 2, name: "Wood", color: [0.76, 0.56, 0.34] },
-    { id: 3, name: "Cream", color: [0.95, 0.91, 0.80] },
-    { id: 4, name: "Roof", color: [0.22, 0.55, 0.92] },
-    { id: 5, name: "Brick", color: [0.82, 0.33, 0.28] },
-    { id: 6, name: "Glass", color: [0.62, 0.90, 0.98] },
-    { id: 7, name: "Water", color: [0.16, 0.62, 0.95] },
-    { id: 8, name: "Gold", color: [1.00, 0.82, 0.20] },
-    { id: 9, name: "Stone", color: [0.56, 0.60, 0.65] },
-    { id: 10, name: "Trunk", color: [0.48, 0.32, 0.18] },
-    { id: 11, name: "Leaves", color: [0.22, 0.62, 0.28] },
+    { id: 1, name: "Grass", color: [0.55, 0.78, 0.24] },
+    { id: 2, name: "Sand", color: [0.84, 0.68, 0.38] },
+    { id: 3, name: "Cream", color: [0.94, 0.91, 0.78] },
+    { id: 4, name: "Roof", color: [0.20, 0.62, 0.86] },
+    { id: 5, name: "Brick", color: [0.82, 0.35, 0.28] },
+    { id: 6, name: "Glass", color: [0.62, 0.92, 0.96] },
+    { id: 7, name: "Water", color: [0.14, 0.68, 0.88] },
+    { id: 8, name: "Gold", color: [1.00, 0.84, 0.22] },
+    { id: 9, name: "Stone", color: [0.46, 0.54, 0.50] },
+    { id: 10, name: "Trunk", color: [0.66, 0.44, 0.24] },
+    { id: 11, name: "Leaves", color: [0.22, 0.72, 0.20] },
   ];
 
   const SHOP_ITEMS = [
@@ -130,6 +130,7 @@
     bots: [],
     bolts: [],
     particles: [],
+    plants: [],
   };
 
   const keys = {};
@@ -222,6 +223,7 @@
     entities.bots = [];
     entities.bolts = [];
     entities.particles = [];
+    entities.plants = [];
 
     const isQuiz = universe === "QUIZ";
     const cx = WORLD_SIZE / 2;
@@ -298,24 +300,29 @@
       setBlock(rx, gy + 2, rz, isQuiz ? 4 : 8);
     }
 
-    // Lush Multi-Layer Jungle Trees
+    // Lush Multi-Layer Tropical Jungle Trees with Hanging Vines
     const treeSpots = [
       [12, 12], [18, 10], [36, 11], [44, 14],
       [10, 24], [14, 38], [22, 44], [34, 42],
       [44, 36], [46, 22], [24, 14], [38, 18],
-      [16, 46], [42, 45],
+      [16, 46], [42, 45], [8, 16], [48, 30],
     ];
     for (let i = 0; i < treeSpots.length; i++) {
       const [tx, tz] = treeSpots[i];
       const ty = getGroundY(tx, tz) - 1;
       if (getBlock(tx, ty, tz) === 7 || ty < 4) continue;
-      const trunkH = 3 + (i % 2);
+      const trunkH = 4 + (i % 3);
       for (let h = 1; h <= trunkH; h++) setBlock(tx, ty + h, tz, 10);
       const topY = ty + trunkH;
       for (let lx = -2; lx <= 2; lx++) {
         for (let lz = -2; lz <= 2; lz++) {
           if (Math.abs(lx) === 2 && Math.abs(lz) === 2) continue;
           setBlock(tx + lx, topY + 1, tz + lz, 11);
+          // Hanging jungle vines on outer edges
+          if ((Math.abs(lx) === 2 || Math.abs(lz) === 2) && ((lx + lz + i) % 3 === 0)) {
+            setBlock(tx + lx, topY, tz + lz, 11);
+            if ((lx + i) % 2 === 0) setBlock(tx + lx, topY - 1, tz + lz, 11);
+          }
         }
       }
       for (let lx = -1; lx <= 1; lx++) {
@@ -325,6 +332,26 @@
             setBlock(tx + lx, topY + 3, tz + lz, 11);
           }
         }
+      }
+    }
+
+    // Tropical Ground Palm & Fern Clusters
+    if (!isQuiz) {
+      for (let i = 0; i < 24; i++) {
+        const ang = (i / 24) * Math.PI * 2 + (i % 3) * 0.17;
+        const r = 6.5 + (i % 4) * 4.2;
+        const px = Math.max(4, Math.min(WORLD_SIZE - 5, cx + Math.cos(ang) * r));
+        const pz = Math.max(4, Math.min(WORLD_SIZE - 5, cz + Math.sin(ang) * r));
+        const gy = getGroundY(px, pz);
+        if (getBlock(Math.floor(px), Math.floor(gy - 1), Math.floor(pz)) === 7) continue;
+        entities.plants.push({
+          x: px,
+          y: gy,
+          z: pz,
+          rot: i * 1.1,
+          scale: 0.75 + (i % 3) * 0.22,
+          kind: i % 2,
+        });
       }
     }
 
@@ -501,7 +528,7 @@
         float waterGrain = 0.94 + 0.10 * sin(vWorldPos.x * 3.0 + uTime * 2.5);
         float grain = mix(landGrain, waterGrain, uWaterPass);
         vec3 lit = vCol * hemi * bevel * grain + vec3(spec) + uSkyColor * rim;
-        float fog = clamp((vDepth - 24.0) / 50.0, 0.0, 1.0);
+        float fog = clamp((vDepth - 18.0) / 44.0, 0.0, 0.85);
         gl_FragColor = vec4(mix(lit, uSkyColor, fog), uAlpha);
       }
     `;
@@ -1122,7 +1149,7 @@
     if (worldDirty) rebuildWorldMesh();
 
     const skyPalettes = {
-      DAY:    { top: [0.16, 0.50, 0.92], sky: [0.58, 0.84, 1.00], sun: [0.5, 0.85, 0.35] },
+      DAY:    { top: [0.34, 0.72, 0.54], sky: [0.76, 0.94, 0.78], sun: [0.55, 0.90, 0.38] },
       SUNSET: { top: [0.24, 0.16, 0.44], sky: [0.94, 0.52, 0.36], sun: [0.8, 0.35, 0.25] },
       NIGHT:  { top: [0.02, 0.04, 0.12], sky: [0.08, 0.14, 0.28], sun: [0.2, 0.45, 0.65] },
     };
@@ -1380,6 +1407,18 @@
     }
     for (const p of entities.particles) {
       drawBox(vp, p.x, p.y, p.z, 0.20, 0.20, 0.20, p.col);
+    }
+    // Tropical Palm & Fern Leaf Clusters
+    for (const pl of entities.plants) {
+      const sway = Math.sin(now * 0.0022 + pl.rot) * 0.07;
+      const frondCol = pl.kind === 0 ? [0.24, 0.78, 0.18] : [0.14, 0.56, 0.28];
+      const tipCol = pl.kind === 0 ? [0.46, 0.88, 0.24] : [0.22, 0.68, 0.34];
+      const s = pl.scale;
+      for (let f = 0; f < 4; f++) {
+        const fyaw = pl.rot + f * (Math.PI * 0.5);
+        drawPart(vp, pl.x, pl.y, pl.z, fyaw, 0, 0.22 * s, -0.34 * s, 0.22 * s, 0.07 * s, 0.72 * s, frondCol, -0.45 + sway);
+        drawPart(vp, pl.x, pl.y, pl.z, fyaw, 0, 0.36 * s, -0.62 * s, 0.16 * s, 0.05 * s, 0.34 * s, tipCol, -0.15 + sway);
+      }
     }
     endBoxBatch();
 
