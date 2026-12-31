@@ -132,6 +132,8 @@
     particles: [],
     plants: [],
     motes: [],
+    palms: [],
+    rocks: [],
   };
 
   const keys = {};
@@ -226,6 +228,8 @@
     entities.particles = [];
     entities.plants = [];
     entities.motes = [];
+    entities.palms = [];
+    entities.rocks = [];
 
     const isQuiz = universe === "QUIZ";
     const cx = WORLD_SIZE / 2;
@@ -242,16 +246,6 @@
         const ldz = z - lakeCz;
         const lakeDist = Math.sqrt(ldx * ldx + ldz * ldz);
 
-        // Border ridge to frame the jungle valley without void holes
-        const edgeDist = Math.min(x, WORLD_SIZE - 1 - x, z, WORLD_SIZE - 1 - z);
-        if (edgeDist <= 1) {
-          const ridgeH = 9 + ((x + z) % 2);
-          for (let y = 0; y <= ridgeH; y++) {
-            setBlock(x, y, z, y >= ridgeH - 1 ? (isQuiz ? 4 : 1) : 9);
-          }
-          continue;
-        }
-
         // Sunken jungle lake with sandy beach (no water holes on hills)
         if (!isQuiz && lakeDist < 4.3) {
           for (let y = 0; y <= 3; y++) setBlock(x, y, z, y < 2 ? 9 : 2);
@@ -264,14 +258,17 @@
           continue;
         }
 
-        // Smoothly blended rolling jungle hills around flat center plaza
-        const blend = Math.min(1, Math.max(0, (dist - 4.5) / 5.5));
+        // Smoothly blended rolling jungle hills (open horizon to show distant mountains!)
+        const blend = Math.min(1, Math.max(0, (dist - 4.5) / 6.0));
+        const edgeFade = Math.min(1, Math.min(x, WORLD_SIZE - 1 - x, z, WORLD_SIZE - 1 - z) / 5.0);
         const rawHill =
-          Math.sin(x * 0.14) * 1.4 +
-          Math.cos(z * 0.14) * 1.4 +
-          (isQuiz ? Math.sin((x + z) * 0.12) * 0.9 : Math.sin((x - z) * 0.09) * 0.6);
-        const hill = Math.max(5, Math.min(11, Math.round(6 + rawHill * blend)));
-        const topId = isQuiz ? ((x + z) % 4 === 0 ? 4 : 3) : 1;
+          Math.sin(x * 0.13) * 1.3 +
+          Math.cos(z * 0.13) * 1.3 +
+          (isQuiz ? Math.sin((x + z) * 0.12) * 0.8 : Math.sin((x - z) * 0.08) * 0.5);
+        const hill = Math.max(5, Math.min(10, Math.round(6 + rawHill * blend * edgeFade)));
+
+        const onTrail = !isQuiz && ((dist < 4.3) || (dx < 0 && dx > -20 && Math.abs(dz - Math.sin(dx * 0.24) * 3.0) < 1.6));
+        const topId = isQuiz ? ((x + z) % 4 === 0 ? 4 : 3) : (onTrail ? 2 : 1);
 
         for (let y = 0; y <= hill; y++) {
           setBlock(x, y, z, y === hill ? topId : (y < hill - 2 ? 9 : 10));
@@ -279,15 +276,8 @@
       }
     }
 
-    // Center Spawn Plaza (flat y=6)
-    for (let x = cx - 3; x <= cx + 3; x++) {
-      for (let z = cz - 3; z <= cz + 3; z++) {
-        for (let y = 0; y <= 6; y++) {
-          setBlock(x, y, z, y === 6 ? 3 : (y < 4 ? 9 : 10));
-        }
-      }
-    }
-    setBlock(cx, 6, cz, 8);
+    // Center Compass Marker
+    setBlock(cx, getGroundY(cx, cz) - 1, cz, 8);
 
     // Ancient Jungle Stone Ruins (pillars)
     const ruinSpots = [
@@ -314,7 +304,6 @@
       const ty = getGroundY(tx, tz) - 1;
       if (getBlock(tx, ty, tz) === 7 || ty < 4) continue;
       const trunkH = 4 + (i % 3);
-      // Root buttresses
       if (i % 2 === 0) {
         setBlock(tx + 1, ty + 1, tz, 10);
         setBlock(tx - 1, ty + 1, tz, 10);
@@ -328,7 +317,6 @@
         for (let lz = -2; lz <= 2; lz++) {
           if (Math.abs(lx) === 2 && Math.abs(lz) === 2) continue;
           setBlock(tx + lx, topY + 1, tz + lz, 11);
-          // Hanging jungle vines on outer edges
           if ((Math.abs(lx) === 2 || Math.abs(lz) === 2) && ((lx + lz + i) % 3 === 0)) {
             setBlock(tx + lx, topY, tz + lz, 11);
             if ((lx + i) % 2 === 0) setBlock(tx + lx, topY - 1, tz + lz, 11);
@@ -342,6 +330,44 @@
             setBlock(tx + lx, topY + 3, tz + lz, 11);
           }
         }
+      }
+    }
+
+    // Tall Arched 3D Tropical Palm Trees
+    if (!isQuiz) {
+      const palmSpots = [
+        [cx - 8, cz - 12], [cx + 10, cz - 10], [cx + 15, cz + 4],
+        [cx - 14, cz + 7], [cx - 4, cz - 16], [cx + 4, cz + 16],
+        [cx - 17, cz - 4], [cx + 17, cz - 6], [cx - 9, cz + 15], [cx + 12, cz + 14],
+      ];
+      for (let i = 0; i < palmSpots.length; i++) {
+        const [px, pz] = palmSpots[i];
+        const py = getGroundY(px, pz);
+        if (getBlock(Math.floor(px), Math.floor(py - 1), Math.floor(pz)) === 7) continue;
+        entities.palms.push({
+          x: px + 0.5,
+          y: py,
+          z: pz + 0.5,
+          yaw: i * 0.9,
+          height: 5.5 + (i % 3) * 1.1,
+          lean: 0.14 + (i % 2) * 0.08,
+        });
+      }
+
+      // Natural 3D Rocks & Pebbles along trail and shore
+      for (let i = 0; i < 14; i++) {
+        const ang = (i / 14) * Math.PI * 2 + 0.4;
+        const r = 4.6 + (i % 4) * 3.8;
+        const rx = Math.max(4, Math.min(WORLD_SIZE - 5, cx + Math.cos(ang) * r));
+        const rz = Math.max(4, Math.min(WORLD_SIZE - 5, cz + Math.sin(ang) * r));
+        const gy = getGroundY(rx, rz);
+        if (getBlock(Math.floor(rx), Math.floor(gy - 1), Math.floor(rz)) === 7) continue;
+        entities.rocks.push({
+          x: rx, y: gy, z: rz,
+          sx: 0.45 + (i % 3) * 0.22,
+          sy: 0.25 + (i % 2) * 0.16,
+          sz: 0.40 + ((i + 1) % 3) * 0.20,
+        });
       }
     }
 
@@ -555,11 +581,11 @@
         vec3 f = fract(vWorldPos);
         vec3 edgeDist = min(f, 1.0 - f);
         float minEdge = min(edgeDist.x, min(edgeDist.y, edgeDist.z));
-        float bevel = mix(mix(0.78, 1.05, smoothstep(0.0, 0.11, minEdge)), 1.0, uWaterPass);
+        float bevel = mix(mix(0.94, 1.02, smoothstep(0.0, 0.14, minEdge)), 1.0, uWaterPass);
 
-        float n1 = hash21(floor(vWorldPos.xz * 4.0) + floor(vWorldPos.y * 4.0) * 1.7);
-        float n2 = hash21(floor(vWorldPos.xz * 8.0) + floor(vWorldPos.y * 8.0) * 3.1);
-        float landGrain = 0.90 + 0.10 * n1 + 0.06 * n2;
+        float n1 = hash21(floor(vWorldPos.xz * 2.5) + floor(vWorldPos.y * 2.5) * 1.7);
+        float n2 = hash21(floor(vWorldPos.xz * 6.0) + floor(vWorldPos.y * 6.0) * 3.1);
+        float landGrain = 0.92 + 0.08 * n1 + 0.05 * n2;
         float ripple = sin(vWorldPos.x * 3.4 + uTime * 2.6) * cos(vWorldPos.z * 3.0 - uTime * 2.1);
         float waterGrain = 0.92 + 0.14 * ripple;
         float grain = mix(landGrain, waterGrain, uWaterPass);
@@ -568,9 +594,9 @@
         vec3 baseCol = vCol * grain * bevel * heightTint;
         vec3 lit = baseCol * lightMix + vec3(1.0, 0.96, 0.84) * spec + uSkyColor * rim;
 
-        float fog = clamp((vDepth - 16.0) / 42.0, 0.0, 0.88);
-        float sunGlow = pow(max(dot(-V, L), 0.0), 4.0) * 0.28;
-        vec3 fogCol = uSkyColor + vec3(0.24, 0.20, 0.08) * sunGlow;
+        float fog = clamp((vDepth - 22.0) / 48.0, 0.0, 0.85);
+        float sunGlow = pow(max(dot(-V, L), 0.0), 4.0) * 0.25;
+        vec3 fogCol = uSkyColor + vec3(0.22, 0.18, 0.08) * sunGlow;
         gl_FragColor = vec4(mix(lit, fogCol, fog), uAlpha);
       }
     `;
@@ -1191,7 +1217,7 @@
     if (worldDirty) rebuildWorldMesh();
 
     const skyPalettes = {
-      DAY:    { top: [0.34, 0.72, 0.54], sky: [0.76, 0.94, 0.78], sun: [0.55, 0.90, 0.38] },
+      DAY:    { top: [0.16, 0.58, 0.96], sky: [0.68, 0.91, 0.99], sun: [0.55, 0.88, 0.35] },
       SUNSET: { top: [0.24, 0.16, 0.44], sky: [0.94, 0.52, 0.36], sun: [0.8, 0.35, 0.25] },
       NIGHT:  { top: [0.02, 0.04, 0.12], sky: [0.08, 0.14, 0.28], sun: [0.2, 0.45, 0.65] },
     };
@@ -1211,7 +1237,7 @@
     gl.disableVertexAttribArray(aSkyPos);
     gl.enable(gl.DEPTH_TEST);
 
-    const proj = matPerspective(Math.PI / 3, canvas.width / Math.max(1, canvas.height), 0.1, 120);
+    const proj = matPerspective(Math.PI / 3, canvas.width / Math.max(1, canvas.height), 0.1, 180);
     let eye, center;
     if (state.screen === "PLAY") {
       const fx = Math.sin(player.yaw) * Math.cos(player.pitch);
@@ -1257,10 +1283,10 @@
     gl.uniform1f(uTime, now * 0.001);
     gl.uniformMatrix4fv(uMvp, false, vp);
 
-    // Sky Sun/Moon Orb, Night Starfield & Drifting Voxel Clouds (batched)
+    // Sky Sun/Moon Orb, Distant Mountains, Fluffy Clouds & Flying Jungle Birds (batched)
     beginBoxBatch();
-    const orbCol = state.timeOfDay === "NIGHT" ? [0.88, 0.92, 1.0] : (state.timeOfDay === "SUNSET" ? [1.0, 0.55, 0.25] : [1.0, 0.94, 0.55]);
-    drawBox(vp, WORLD_SIZE * 0.5 + pal.sun[0] * 35, 32, WORLD_SIZE * 0.5 + pal.sun[2] * 35, 4.0, 4.0, 4.0, orbCol);
+    const orbCol = state.timeOfDay === "NIGHT" ? [0.88, 0.92, 1.0] : (state.timeOfDay === "SUNSET" ? [1.0, 0.55, 0.25] : [1.0, 0.95, 0.60]);
+    drawBox(vp, WORLD_SIZE * 0.5 + pal.sun[0] * 45, 36, WORLD_SIZE * 0.5 + pal.sun[2] * 45, 4.5, 4.5, 4.5, orbCol);
     if (state.timeOfDay === "NIGHT") {
       for (let st = 0; st < 8; st++) {
         const sx = ((st * 19) % 52) - 2;
@@ -1269,11 +1295,38 @@
         drawBox(vp, sx, 30 + (st % 4), sz, tw, tw, tw, [0.95, 0.97, 1.0]);
       }
     }
-    const cloudCol = state.timeOfDay === "NIGHT" ? [0.22, 0.28, 0.42] : [0.96, 0.98, 1.0];
-    for (let c = 0; c < 5; c++) {
-      const cx = ((c * 14 + now * 0.0012) % 60) - 6;
-      const cz = 8 + c * 9;
-      drawBox(vp, cx, 23 + (c % 2), cz, 5.5, 1.0, 3.2, cloudCol);
+    // Distant Misty Blue-Teal Mountain Peaks around the valley horizon
+    const mtnCol = state.timeOfDay === "NIGHT" ? [0.08, 0.14, 0.22] : [0.34, 0.66, 0.72];
+    const mtnFarCol = state.timeOfDay === "NIGHT" ? [0.06, 0.10, 0.18] : [0.46, 0.76, 0.82];
+    for (let m = 0; m < 16; m++) {
+      const ang = (m / 16) * Math.PI * 2;
+      const dist = 54 + (m % 2) * 8;
+      const mx = WORLD_SIZE / 2 + Math.cos(ang) * dist;
+      const mz = WORLD_SIZE / 2 + Math.sin(ang) * dist;
+      const mh = 18 + (m % 3) * 7;
+      drawBox(vp, mx, mh * 0.45, mz, 16, mh, 16, m % 2 === 0 ? mtnCol : mtnFarCol);
+      drawBox(vp, mx, mh * 0.95, mz, 9, 6, 9, mtnFarCol);
+    }
+    // Fluffy Multi-Puff Clouds
+    const cloudCol = state.timeOfDay === "NIGHT" ? [0.22, 0.28, 0.42] : [0.98, 0.99, 1.0];
+    for (let c = 0; c < 6; c++) {
+      const clX = ((c * 16 + now * 0.0011) % 88) - 16;
+      const clZ = -8 + c * 13;
+      const clY = 26 + (c % 2) * 3;
+      drawBox(vp, clX, clY, clZ, 8.0, 2.0, 4.4, cloudCol);
+      drawBox(vp, clX - 2.2, clY + 1.2, clZ, 4.5, 2.2, 3.2, cloudCol);
+      drawBox(vp, clX + 2.0, clY + 0.9, clZ + 0.4, 4.0, 1.8, 3.0, cloudCol);
+    }
+    // Flying Jungle Birds
+    for (let b = 0; b < 2; b++) {
+      const bang = now * 0.00035 + b * Math.PI;
+      const bx = WORLD_SIZE / 2 + Math.cos(bang) * (20 + b * 6);
+      const bz = WORLD_SIZE / 2 + Math.sin(bang) * (20 + b * 6);
+      const by = 22 + b * 3 + Math.sin(now * 0.003 + b) * 0.6;
+      const flap = Math.sin(now * 0.012 + b * 2.0) * 0.45;
+      drawPart(vp, bx, by, bz, -bang, 0, 0, 0, 0.25, 0.12, 0.55, [0.12, 0.16, 0.22]);
+      drawPart(vp, bx, by, bz, -bang, -0.45, flap * 0.2, 0, 0.65, 0.06, 0.22, [0.12, 0.16, 0.22], flap);
+      drawPart(vp, bx, by, bz, -bang,  0.45, flap * 0.2, 0, 0.65, 0.06, 0.22, [0.12, 0.16, 0.22], -flap);
     }
     endBoxBatch();
 
@@ -1473,6 +1526,35 @@
       const mz = m.z + Math.cos(now * 0.0012 + m.phase) * 0.8;
       const pulse = 0.08 + 0.04 * Math.sin(now * 0.006 + m.phase);
       drawBox(vp, mx, my, mz, pulse, pulse, pulse, [0.98, 0.96, 0.42]);
+    }
+    // Tall Arched 3D Tropical Palm Trees
+    for (const pm of entities.palms) {
+      const segs = 5;
+      const segH = pm.height / segs;
+      let cxp = pm.x, cyp = pm.y, czp = pm.z;
+      const dxL = Math.sin(pm.yaw) * pm.lean;
+      const dzL = Math.cos(pm.yaw) * pm.lean;
+      for (let s = 0; s < segs; s++) {
+        const w = 0.52 - s * 0.05;
+        drawPart(vp, cxp, cyp + segH * 0.5, czp, pm.yaw, 0, 0, 0, w, segH + 0.08, w, s % 2 === 0 ? [0.58, 0.40, 0.22] : [0.50, 0.34, 0.18], pm.lean * 0.6);
+        cxp += dxL * (s * 0.45);
+        czp += dzL * (s * 0.45);
+        cyp += segH;
+      }
+      // Coconuts
+      drawBox(vp, cxp - 0.2, cyp - 0.15, czp + 0.2, 0.26, 0.26, 0.26, [0.42, 0.26, 0.14]);
+      drawBox(vp, cxp + 0.2, cyp - 0.18, czp - 0.15, 0.26, 0.26, 0.26, [0.42, 0.26, 0.14]);
+      // 8 Drooping Arched Palm Fronds
+      const pSway = Math.sin(now * 0.0018 + pm.yaw) * 0.06;
+      for (let f = 0; f < 8; f++) {
+        const fyaw = pm.yaw + f * (Math.PI / 4);
+        drawPart(vp, cxp, cyp, czp, fyaw, 0, 0.18, -0.95, 0.48, 0.10, 1.9, [0.18, 0.66, 0.20], -0.22 + pSway);
+        drawPart(vp, cxp, cyp, czp, fyaw, 0, -0.22, -2.2, 0.36, 0.08, 1.4, [0.36, 0.84, 0.22], 0.32 + pSway);
+      }
+    }
+    // Natural 3D Rocks & Pebbles
+    for (const rk of entities.rocks) {
+      drawBox(vp, rk.x, rk.y + rk.sy * 0.4, rk.z, rk.sx, rk.sy, rk.sz, [0.44, 0.48, 0.46]);
     }
     endBoxBatch();
 
