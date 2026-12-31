@@ -290,6 +290,7 @@
   }
 
   function spawnBotWave(count) {
+    entities.bots = entities.bots.filter((b) => !b.popped);
     for (let i = 0; i < count; i++) {
       const ang = Math.random() * Math.PI * 2;
       const r = 10 + Math.random() * 7;
@@ -304,19 +305,29 @@
   }
 
   // --- WebGL Mesh & Shaders ---
-  let program, uMvp, uSunDir, uSkyColor, uCamPos, aPos, aCol, aNorm;
+  let program, uMvp, uSunDir, uSkyColor, uCamPos, uAlpha, uWaterPass, uTime, aPos, aCol, aNorm;
   let skyProgram, uSkyTop, uSkyHorizon, aSkyPos, skyQuadVbo;
   let worldVbo = null;
   let worldVertCount = 0;
+  let waterVbo = null;
+  let waterVertCount = 0;
   let worldDirty = true;
 
   let boxVbo = null;
   let boxVertCount = 0;
 
+  // Zero-GC reusable scratch matrices
+  const scratchModel = new Float32Array(16);
+  const scratchMvp = new Float32Array(16);
+  const scratchVp = new Float32Array(16);
+
   function compileShader(type, src) {
     const s = gl.createShader(type);
     gl.shaderSource(s, src);
     gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+      console.error("Shader error:", gl.getShaderInfoLog(s));
+    }
     return s;
   }
 
@@ -352,21 +363,28 @@
     gl.bindBuffer(gl.ARRAY_BUFFER, skyQuadVbo);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, -1,1, 1,-1, 1,1]), gl.STATIC_DRAW);
 
-    // Main 3D world & character shader with hemisphere fill, specular, rim light, bevel & grain
+    // Main 3D world & character shader with hemisphere fill, specular, rim light, bevel, grain & water wave
     const vs = `
+      precision mediump float;
       attribute vec3 aPos;
       attribute vec3 aCol;
       attribute vec3 aNorm;
       uniform mat4 uMvp;
+      uniform float uWaterPass;
+      uniform float uTime;
       varying vec3 vCol;
       varying vec3 vNorm;
       varying vec3 vWorldPos;
       varying float vDepth;
       void main() {
-        gl_Position = uMvp * vec4(aPos, 1.0);
+        vec3 p = aPos;
+        if (uWaterPass > 0.5) {
+          p.y += sin(p.x * 1.4 + uTime * 2.2) * 0.05 + cos(p.z * 1.4 + uTime * 1.8) * 0.05 - 0.10;
+        }
+        gl_Position = uMvp * vec4(p, 1.0);
         vCol = aCol;
         vNorm = aNorm;
-        vWorldPos = aPos;
+        vWorldPos = p;
         vDepth = gl_Position.w;
       }
     `;
@@ -375,6 +393,9 @@
       uniform vec3 uSunDir;
       uniform vec3 uSkyColor;
       uniform vec3 uCamPos;
+      uniform float uAlpha;
+      uniform float uWaterPass;
+      uniform float uTime;
       varying vec3 vCol;
       varying vec3 vNorm;
       varying vec3 vWorldPos;
@@ -386,28 +407,38 @@
         vec3 H = normalize(L + V);
         float diff = max(dot(N, L), 0.0);
         float hemi = 0.44 + 0.56 * diff;
-        float spec = pow(max(dot(N, H), 0.0), 28.0) * 0.22;
-        float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0) * 0.20;
+        float specPow = mix(28.0, 48.0, uWaterPass);
+        float specAmt = mix(0.22, 0.45, uWaterPass);
+        float spec = pow(max(dot(N, H), 0.001), specPow) * specAmt;
+        float rim = pow(max(1.0 - max(dot(N, V), 0.0), 0.001), 3.0) * 0.20;
         vec3 f = fract(vWorldPos);
         vec3 edgeDist = min(f, 1.0 - f);
         float minEdge = min(edgeDist.x, min(edgeDist.y, edgeDist.z));
-        float bevel = mix(0.86, 1.04, smoothstep(0.0, 0.08, minEdge));
-        float grain = 0.96 + 0.08 * fract(sin(dot(floor(vWorldPos * 4.0), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+        float bevel = mix(mix(0.86, 1.04, smoothstep(0.0, 0.08, minEdge)), 1.0, uWaterPass);
+        float landGrain = 0.96 + 0.08 * fract(sin(dot(floor(vWorldPos * 4.0), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+        float waterGrain = 0.94 + 0.10 * sin(vWorldPos.x * 3.0 + uTime * 2.5);
+        float grain = mix(landGrain, waterGrain, uWaterPass);
         vec3 lit = vCol * hemi * bevel * grain + vec3(spec) + uSkyColor * rim;
         float fog = clamp((vDepth - 24.0) / 50.0, 0.0, 1.0);
-        gl_FragColor = vec4(mix(lit, uSkyColor, fog), 1.0);
+        gl_FragColor = vec4(mix(lit, uSkyColor, fog), uAlpha);
       }
     `;
     program = gl.createProgram();
     gl.attachShader(program, compileShader(gl.VERTEX_SHADER, vs));
     gl.attachShader(program, compileShader(gl.FRAGMENT_SHADER, fs));
     gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      console.error("Program link error:", gl.getProgramInfoLog(program));
+    }
     gl.useProgram(program);
 
     uMvp = gl.getUniformLocation(program, "uMvp");
     uSunDir = gl.getUniformLocation(program, "uSunDir");
     uSkyColor = gl.getUniformLocation(program, "uSkyColor");
     uCamPos = gl.getUniformLocation(program, "uCamPos");
+    uAlpha = gl.getUniformLocation(program, "uAlpha");
+    uWaterPass = gl.getUniformLocation(program, "uWaterPass");
+    uTime = gl.getUniformLocation(program, "uTime");
     aPos = gl.getAttribLocation(program, "aPos");
     aCol = gl.getAttribLocation(program, "aCol");
     aNorm = gl.getAttribLocation(program, "aNorm");
@@ -417,8 +448,10 @@
     gl.enableVertexAttribArray(aNorm);
     gl.enable(gl.DEPTH_TEST);
     gl.enable(gl.CULL_FACE);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
 
     worldVbo = gl.createBuffer();
+    waterVbo = gl.createBuffer();
     boxVbo = gl.createBuffer();
     buildUnitBox();
     return true;
@@ -458,7 +491,8 @@
   }
 
   function rebuildWorldMesh() {
-    const arr = [];
+    const opaque = [];
+    const water = [];
     const dirs = [
       [0, 1, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]
     ];
@@ -468,22 +502,28 @@
           const id = getBlock(x, y, z);
           if (id === 0) continue;
           const col = BLOCKS[id - 1]?.color || [0.8, 0.8, 0.8];
+          const isWater = id === 7;
           for (let f = 0; f < 6; f++) {
             const [dx, dy, dz] = dirs[f];
-            if (getBlock(x + dx, y + dy, z + dz) === 0) {
-              pushFace(arr, x, y, z, f, col);
+            const nid = getBlock(x + dx, y + dy, z + dz);
+            if (isWater ? (nid === 0) : (nid === 0 || nid === 7)) {
+              pushFace(isWater ? water : opaque, x, y, z, f, col);
             }
           }
         }
       }
     }
     gl.bindBuffer(gl.ARRAY_BUFFER, worldVbo);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(arr), gl.STATIC_DRAW);
-    worldVertCount = arr.length / 9;
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(opaque), gl.STATIC_DRAW);
+    worldVertCount = opaque.length / 9;
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, waterVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(water), gl.STATIC_DRAW);
+    waterVertCount = water.length / 9;
     worldDirty = false;
   }
 
-  // Minimal 4x4 Matrix Math
+  // Minimal 4x4 Matrix Math (zero-GC scratch buffer support)
   function matPerspective(fovRad, aspect, near, far) {
     const f = 1.0 / Math.tan(fovRad / 2);
     const nf = 1 / (near - far);
@@ -518,8 +558,7 @@
     ]);
   }
 
-  function matMul(a, b) {
-    const out = new Float32Array(16);
+  function matMul(a, b, out = new Float32Array(16)) {
     for (let i = 0; i < 4; i++) {
       for (let j = 0; j < 4; j++) {
         out[j * 4 + i] =
@@ -533,14 +572,12 @@
   }
 
   function drawBox(vp, x, y, z, sx, sy, sz, col) {
-    const model = new Float32Array([
-      sx, 0, 0, 0,
-      0, sy, 0, 0,
-      0, 0, sz, 0,
-      x, y, z, 1,
-    ]);
-    const mvp = matMul(vp, model);
-    gl.uniformMatrix4fv(uMvp, false, mvp);
+    scratchModel[0] = sx; scratchModel[1] = 0;  scratchModel[2] = 0;  scratchModel[3] = 0;
+    scratchModel[4] = 0;  scratchModel[5] = sy; scratchModel[6] = 0;  scratchModel[7] = 0;
+    scratchModel[8] = 0;  scratchModel[9] = 0;  scratchModel[10] = sz; scratchModel[11] = 0;
+    scratchModel[12] = x; scratchModel[13] = y; scratchModel[14] = z; scratchModel[15] = 1;
+    matMul(vp, scratchModel, scratchMvp);
+    gl.uniformMatrix4fv(uMvp, false, scratchMvp);
     gl.bindBuffer(gl.ARRAY_BUFFER, boxVbo);
     gl.disableVertexAttribArray(aCol);
     gl.vertexAttrib3f(aCol, col[0], col[1], col[2]);
@@ -553,22 +590,15 @@
   function drawPart(vp, px, py, pz, yaw, ox, oy, oz, sx, sy, sz, col, pitch = 0) {
     const cy = Math.cos(-yaw), syY = Math.sin(-yaw);
     const cp = Math.cos(pitch), sp = Math.sin(pitch);
-    // Rotate local offset (ox, oy, oz) around Y by -yaw
     const wx = px + ox * cy + oz * syY;
     const wy = py + oy;
     const wz = pz - ox * syY + oz * cy;
-    // Model = Translate(wx,wy,wz) * RotateY(-yaw) * RotateX(pitch) * Scale(sx,sy,sz)
-    const m00 = cy * sx,         m01 = syY * sp * sy,  m02 = syY * cp * sz;
-    const m10 = 0,               m11 = cp * sy,        m12 = -sp * sz;
-    const m20 = -syY * sx,       m21 = cy * sp * sy,   m22 = cy * cp * sz;
-    const model = new Float32Array([
-      m00, m10, m20, 0,
-      m01, m11, m21, 0,
-      m02, m12, m22, 0,
-      wx,  wy,  wz,  1,
-    ]);
-    const mvp = matMul(vp, model);
-    gl.uniformMatrix4fv(uMvp, false, mvp);
+    scratchModel[0] = cy * sx;  scratchModel[1] = 0;        scratchModel[2] = -syY * sx;      scratchModel[3] = 0;
+    scratchModel[4] = syY * sp * sy; scratchModel[5] = cp * sy; scratchModel[6] = cy * sp * sy; scratchModel[7] = 0;
+    scratchModel[8] = syY * cp * sz; scratchModel[9] = -sp * sz; scratchModel[10] = cy * cp * sz; scratchModel[11] = 0;
+    scratchModel[12] = wx;      scratchModel[13] = wy;      scratchModel[14] = wz;            scratchModel[15] = 1;
+    matMul(vp, scratchModel, scratchMvp);
+    gl.uniformMatrix4fv(uMvp, false, scratchMvp);
     gl.bindBuffer(gl.ARRAY_BUFFER, boxVbo);
     gl.disableVertexAttribArray(aCol);
     gl.vertexAttrib3f(aCol, col[0], col[1], col[2]);
@@ -793,11 +823,20 @@
       player.vy = 0;
       if (keys["Space"] || padJumpHeld) player.vy = 6.5;
       if (keys["KeyC"]) player.vy = -6.5;
-      player.y += player.vy * dt;
+      const ny = player.y + player.vy * dt;
+      if (player.vy > 0 && isSolidAt(player.x, ny + 1.75, player.z)) {
+        player.vy = 0;
+      } else if (player.vy < 0 && isSolidAt(player.x, ny, player.z)) {
+        player.vy = 0;
+      } else {
+        player.y = Math.min(WORLD_HEIGHT + 6, ny);
+      }
     } else {
       player.vy -= 22 * dt;
       const ny = player.y + player.vy * dt;
-      if (player.vy < 0 && isSolidAt(player.x, ny, player.z)) {
+      if (player.vy > 0 && isSolidAt(player.x, ny + 1.75, player.z)) {
+        player.vy = 0;
+      } else if (player.vy < 0 && isSolidAt(player.x, ny, player.z)) {
         if (player.vy < -7) {
           spawnParticles(player.x, Math.floor(ny) + 1.05, player.z, [0.82, 0.80, 0.72], 5);
         }
@@ -814,6 +853,9 @@
         window.VsmartAudio.playJump();
       }
     }
+
+    player.x = Math.max(2, Math.min(WORLD_SIZE - 2, player.x));
+    player.z = Math.max(2, Math.min(WORLD_SIZE - 2, player.z));
 
     if (player.y < 1) {
       player.x = WORLD_SIZE / 2 + 0.5;
@@ -942,6 +984,7 @@
   let lastTime = performance.now();
   let fpsCount = 0;
   let fpsAccum = 0;
+  let lastMinimapMs = 0;
 
   function render(now) {
     requestAnimationFrame(render);
@@ -959,10 +1002,13 @@
 
     update(dt);
 
-    if (!gl) return;
-    if (canvas.width !== window.innerWidth || canvas.height !== window.innerHeight) {
-      canvas.width = window.innerWidth;
-      canvas.height = window.innerHeight;
+    if (!gl || gl.isContextLost()) return;
+    const dpr = state.isTouchDevice ? 1.0 : Math.min(window.devicePixelRatio || 1, 1.75);
+    const targetW = Math.max(1, Math.floor(window.innerWidth * dpr));
+    const targetH = Math.max(1, Math.floor(window.innerHeight * dpr));
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
       gl.viewport(0, 0, canvas.width, canvas.height);
     }
 
@@ -1001,7 +1047,18 @@
         center = [eye[0] + fx, eye[1] + fy, eye[2] + fz];
       } else {
         center = [player.x, player.y + 1.2, player.z];
-        eye = [center[0] - fx * 5.2, center[1] - fy * 5.2 + 0.8, center[2] - fz * 5.2];
+        // 3rd-Person Camera Collision: pull camera forward if terrain blocks line-of-sight
+        let camDist = 5.2;
+        for (let d = 0.6; d <= 5.2; d += 0.35) {
+          const tx = center[0] - fx * d;
+          const ty = center[1] - fy * d + (0.8 * (d / 5.2));
+          const tz = center[2] - fz * d;
+          if (isSolidAt(tx, ty, tz)) {
+            camDist = Math.max(0.9, d - 0.35);
+            break;
+          }
+        }
+        eye = [center[0] - fx * camDist, center[1] - fy * camDist + (0.8 * (camDist / 5.2)), center[2] - fz * camDist];
       }
     } else {
       const ang = now * 0.0003;
@@ -1010,7 +1067,7 @@
     }
 
     const view = matLookAt(eye, center, [0, 1, 0]);
-    const vp = matMul(proj, view);
+    const vp = matMul(proj, view, scratchVp);
 
     gl.useProgram(program);
     gl.enableVertexAttribArray(aPos);
@@ -1019,11 +1076,22 @@
     gl.uniform3f(uSunDir, pal.sun[0], pal.sun[1], pal.sun[2]);
     gl.uniform3f(uSkyColor, pal.sky[0], pal.sky[1], pal.sky[2]);
     gl.uniform3f(uCamPos, eye[0], eye[1], eye[2]);
+    gl.uniform1f(uAlpha, 1.0);
+    gl.uniform1f(uWaterPass, 0.0);
+    gl.uniform1f(uTime, now * 0.001);
     gl.uniformMatrix4fv(uMvp, false, vp);
 
-    // Sky Sun/Moon Orb & Drifting Voxel Clouds
+    // Sky Sun/Moon Orb, Night Starfield & Drifting Voxel Clouds
     const orbCol = state.timeOfDay === "NIGHT" ? [0.88, 0.92, 1.0] : (state.timeOfDay === "SUNSET" ? [1.0, 0.55, 0.25] : [1.0, 0.94, 0.55]);
     drawBox(vp, WORLD_SIZE * 0.5 + pal.sun[0] * 35, 32, WORLD_SIZE * 0.5 + pal.sun[2] * 35, 4.0, 4.0, 4.0, orbCol);
+    if (state.timeOfDay === "NIGHT") {
+      for (let st = 0; st < 18; st++) {
+        const sx = ((st * 19) % 56) - 4;
+        const sz = ((st * 23) % 56) - 4;
+        const tw = 0.22 + 0.12 * Math.sin(now * 0.004 + st);
+        drawBox(vp, sx, 30 + (st % 5), sz, tw, tw, tw, [0.95, 0.97, 1.0]);
+      }
+    }
     const cloudCol = state.timeOfDay === "NIGHT" ? [0.22, 0.28, 0.42] : [0.96, 0.98, 1.0];
     for (let c = 0; c < 5; c++) {
       const cx = ((c * 14 + now * 0.0012) % 60) - 6;
@@ -1031,13 +1099,31 @@
       drawBox(vp, cx, 23 + (c % 2), cz, 5.5, 1.0, 3.2, cloudCol);
     }
 
-    // World
+    // Opaque World
     gl.uniformMatrix4fv(uMvp, false, vp);
     gl.bindBuffer(gl.ARRAY_BUFFER, worldVbo);
     gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 36, 0);
     gl.vertexAttribPointer(aCol, 3, gl.FLOAT, false, 36, 12);
     gl.vertexAttribPointer(aNorm, 3, gl.FLOAT, false, 36, 24);
     gl.drawArrays(gl.TRIANGLES, 0, worldVertCount);
+
+    // Translucent Waving Water Pass
+    if (waterVertCount > 0) {
+      gl.enable(gl.BLEND);
+      gl.depthMask(false);
+      gl.uniform1f(uAlpha, 0.72);
+      gl.uniform1f(uWaterPass, 1.0);
+      gl.uniformMatrix4fv(uMvp, false, vp);
+      gl.bindBuffer(gl.ARRAY_BUFFER, waterVbo);
+      gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 36, 0);
+      gl.vertexAttribPointer(aCol, 3, gl.FLOAT, false, 36, 12);
+      gl.vertexAttribPointer(aNorm, 3, gl.FLOAT, false, 36, 24);
+      gl.drawArrays(gl.TRIANGLES, 0, waterVertCount);
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
+      gl.uniform1f(uAlpha, 1.0);
+      gl.uniform1f(uWaterPass, 0.0);
+    }
 
     // Build Mode Target Block Highlight
     if (state.screen === "PLAY" && state.buildMode) {
@@ -1176,7 +1262,10 @@
       drawBox(vp, p.x, p.y, p.z, 0.20, 0.20, 0.20, p.col);
     }
 
-    if (state.screen === "PLAY") drawMinimap();
+    if (state.screen === "PLAY" && now - lastMinimapMs >= 80) {
+      lastMinimapMs = now;
+      drawMinimap();
+    }
   }
 
   function drawMinimap() {
@@ -1309,6 +1398,7 @@
   }
 
   function spawnNewQuizChest() {
+    entities.chests = entities.chests.filter((c) => !c.opened);
     const cx = WORLD_SIZE / 2;
     const cz = WORLD_SIZE / 2;
     for (let tries = 0; tries < 20; tries++) {
@@ -1556,13 +1646,26 @@
       syncHud();
     };
 
+    // WebGL Context Loss Recovery
+    canvas.addEventListener("webglcontextlost", (e) => {
+      e.preventDefault();
+    });
+    canvas.addEventListener("webglcontextrestored", () => {
+      initGL();
+      worldDirty = true;
+    });
+    document.addEventListener("pointerlockerror", () => {});
+
     // Desktop Mouse, Pointer Lock, Drag-Look Fallback & Scroll Wheel
     let mouseDragLook = false;
     canvas.addEventListener("mousedown", (e) => {
       if (state.screen !== "PLAY" || state.paused || state.adPaused) return;
       if (e.button === 0) mouseDragLook = true;
       if (!state.isTouchDevice && document.pointerLockElement !== canvas) {
-        canvas.requestPointerLock?.();
+        try {
+          const pl = canvas.requestPointerLock?.();
+          if (pl && typeof pl.catch === "function") pl.catch(() => {});
+        } catch (_) {}
       }
       if (e.button === 0) handlePrimaryAction();
       if (e.button === 2) handleSecondaryAction();
