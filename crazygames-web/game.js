@@ -30,6 +30,7 @@
     hudMission: document.getElementById("hud-mission"),
     hudFps: document.getElementById("hud-fps"),
     hurtFlash: document.getElementById("hurt-flash"),
+    fxCanvas: document.getElementById("fx-canvas"),
     crosshair: document.getElementById("crosshair"),
     minimap: document.getElementById("minimap"),
     fullmap: document.getElementById("fullmap-modal"),
@@ -106,6 +107,8 @@
     mission: { type: "BOTS", progress: 0, goal: 3, reward: 60 },
     wave: 1,
     bestWave: 1,
+    combo: 0,
+    comboTimer: 0,
     lastDailyDay: 0,
     timeOfDay: "DAY",
     fps: 60,
@@ -115,10 +118,13 @@
   const player = {
     x: 28, y: 12, z: 28,
     vx: 0, vy: 0, vz: 0,
-    yaw: 0, pitch: 0.25,
+    yaw: 0, visualYaw: 0, pitch: 0.25,
     onGround: false,
     walkPhase: 0,
     isMoving: false,
+    squashY: 1.0,
+    dashTimer: 0,
+    dashCooldown: 0,
     actionTimer: 0,
     actionType: "NONE",
     petX: 26, petY: 12, petZ: 26,
@@ -137,6 +143,7 @@
     trees: [],
     lilies: [],
     animals: [],
+    popups: [],
   };
 
   const keys = {};
@@ -535,8 +542,28 @@
     worldDirty = true;
   }
 
+  function spawnPopup(x, y, z, text, color = "#fde047") {
+    entities.popups.push({ x, y, z, text, color, life: 1.1, maxLife: 1.1 });
+  }
+
+  function triggerDash() {
+    if (state.screen !== "PLAY" || state.paused || state.adPaused || player.dashCooldown > 0) return;
+    const fx = Math.sin(player.yaw);
+    const fz = -Math.cos(player.yaw);
+    player.vx = fx * 22;
+    player.vz = fz * 22;
+    player.dashTimer = 0.20;
+    player.dashCooldown = 1.15;
+    player.squashY = 1.18;
+    spawnParticles(player.x, player.y + 0.7, player.z, [0.35, 0.92, 1.0], 10);
+    spawnPopup(player.x, player.y + 2.0, player.z, "DASH!", "#67e8f9");
+    window.VsmartAudio.playJump();
+  }
+
   function spawnBotWave(count) {
     entities.bots = entities.bots.filter((b) => !b.popped);
+    const spawnBoss = state.wave % 3 === 0;
+    if (spawnBoss) showToast(`Wave ${state.wave}: Crowned Boss SlimeBot!`);
     for (let i = 0; i < count; i++) {
       let bx = WORLD_SIZE / 2;
       let bz = WORLD_SIZE / 2;
@@ -548,11 +575,15 @@
         const gy = getGroundY(bx, bz);
         if (getBlock(Math.floor(bx), Math.floor(gy - 1), Math.floor(bz)) !== 7) break;
       }
+      const isBoss = spawnBoss && i === 0;
       entities.bots.push({
         x: bx,
-        y: getGroundY(bx, bz) + 0.45,
+        y: getGroundY(bx, bz) + (isBoss ? 0.80 : 0.45),
         z: bz,
-        hp: 2,
+        hp: isBoss ? 8 : 2,
+        maxHp: isBoss ? 8 : 2,
+        isBoss,
+        hitTimer: 0,
         popped: false,
       });
     }
@@ -1388,6 +1419,7 @@
       } else if (player.vy < 0 && isSolidAt(player.x, ny, player.z)) {
         if (player.vy < -7) {
           spawnParticles(player.x, Math.floor(ny) + 1.05, player.z, [0.82, 0.80, 0.72], 5);
+          player.squashY = 0.80;
         }
         player.y = Math.floor(ny) + 1;
         player.vy = 0;
@@ -1399,6 +1431,7 @@
       if ((keys["Space"] || padJumpHeld) && player.onGround) {
         player.vy = 8.4;
         player.onGround = false;
+        player.squashY = 1.20;
         window.VsmartAudio.playJump();
       }
     }
@@ -1411,6 +1444,17 @@
       player.y = 12;
       player.z = WORLD_SIZE / 2 + 0.5;
       player.vy = 0;
+    }
+
+    // Smooth yaw follow, squash/stretch recovery, dash & combo timers
+    const yawDiff = ((player.yaw - player.visualYaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+    player.visualYaw += yawDiff * Math.min(1, dt * 16);
+    player.squashY += (1.0 - player.squashY) * Math.min(1, dt * 12);
+    if (player.dashTimer > 0) player.dashTimer = Math.max(0, player.dashTimer - dt);
+    if (player.dashCooldown > 0) player.dashCooldown = Math.max(0, player.dashCooldown - dt);
+    if (state.comboTimer > 0) {
+      state.comboTimer -= dt;
+      if (state.comboTimer <= 0) state.combo = 0;
     }
 
     // Action timer decay
@@ -1451,7 +1495,7 @@
       }
     }
 
-    // Particles
+    // Particles & Floating Popups
     for (let i = entities.particles.length - 1; i >= 0; i--) {
       const p = entities.particles[i];
       p.vy -= 14 * dt;
@@ -1460,6 +1504,12 @@
       p.z += p.vz * dt;
       p.life -= dt;
       if (p.life <= 0) entities.particles.splice(i, 1);
+    }
+    for (let i = entities.popups.length - 1; i >= 0; i--) {
+      const pop = entities.popups[i];
+      pop.y += 1.25 * dt;
+      pop.life -= dt;
+      if (pop.life <= 0) entities.popups.splice(i, 1);
     }
 
     // Stars
@@ -1470,6 +1520,7 @@
         state.coins += 25;
         state.starsTotal += 1;
         spawnParticles(s.x, s.y, s.z, [1.0, 0.85, 0.15], 12);
+        spawnPopup(s.x, s.y + 0.6, s.z, "+25", "#fde047");
         window.VsmartAudio.playStar();
         showToast("Star Collected! +25 Coins");
         advanceMission("STARS", 1);
@@ -1490,18 +1541,33 @@
       }
       for (const bot of entities.bots) {
         if (bot.popped) continue;
-        if (Math.hypot(bot.x - b.x, bot.y + 0.5 - b.y, bot.z - b.z) < 1.1) {
-          bot.hp -= state.owned.blaster_mk2 ? 2 : 1;
+        const hitRad = bot.isBoss ? 1.55 : 1.1;
+        if (Math.hypot(bot.x - b.x, bot.y + 0.5 - b.y, bot.z - b.z) < hitRad) {
+          const dmg = state.owned.blaster_mk2 ? 2 : 1;
+          bot.hp -= dmg;
+          bot.hitTimer = 0.18;
           entities.bolts.splice(i, 1);
           ui.crosshair.classList.add("hit");
           setTimeout(() => ui.crosshair.classList.remove("hit"), 110);
           if (bot.hp <= 0) {
             bot.popped = true;
-            state.coins += 15;
-            spawnParticles(bot.x, bot.y + 0.4, bot.z, [0.2, 0.9, 0.4], 14);
+            state.combo += 1;
+            state.comboTimer = 3.5;
+            const mult = Math.min(4, state.combo);
+            const reward = (bot.isBoss ? 100 : 15) * mult;
+            state.coins += reward;
+            if (bot.isBoss) {
+              state.shield = Math.min(state.maxShield, state.shield + 20);
+              spawnPopup(bot.x, bot.y + 1.5, bot.z, `BOSS! +${reward}`, "#facc15");
+            } else {
+              spawnPopup(bot.x, bot.y + 1.1, bot.z, mult > 1 ? `+${reward} (${mult}x!)` : `+${reward}`, mult > 1 ? "#38bdf8" : "#86efac");
+            }
+            spawnParticles(bot.x, bot.y + 0.4, bot.z, bot.isBoss ? [1.0, 0.85, 0.2] : [0.2, 0.9, 0.4], bot.isBoss ? 22 : 14);
             window.VsmartAudio.playPop();
             advanceMission("BOTS", 1);
             persistSave();
+          } else {
+            spawnPopup(bot.x, bot.y + 1.1, bot.z, `-${dmg}`, "#fca5a5");
           }
           break;
         }
@@ -1518,15 +1584,17 @@
     for (const bot of entities.bots) {
       if (bot.popped) continue;
       alive++;
+      if (bot.hitTimer > 0) bot.hitTimer = Math.max(0, bot.hitTimer - dt);
       const dx = player.x - bot.x;
       const dz = player.z - bot.z;
       const d = Math.hypot(dx, dz) || 1;
+      const botSpeed = bot.isBoss ? 1.85 : 2.2;
       if (d < 14 && d > 1.0) {
-        bot.x += (dx / d) * 2.2 * dt;
-        bot.z += (dz / d) * 2.2 * dt;
+        bot.x += (dx / d) * botSpeed * dt;
+        bot.z += (dz / d) * botSpeed * dt;
       }
-      bot.y = getGroundY(bot.x, bot.z) + 0.45;
-      if (d < 1.25 && Math.abs(player.y - bot.y) < 1.6 && state.hurtCooldown <= 0) {
+      bot.y = getGroundY(bot.x, bot.z) + (bot.isBoss ? 0.80 : 0.45);
+      if (d < (bot.isBoss ? 1.65 : 1.25) && Math.abs(player.y - bot.y) < 1.6 && state.hurtCooldown <= 0 && player.dashTimer <= 0) {
         state.hurtCooldown = 0.9;
         let dmg = 14;
         if (state.shield > 0) {
@@ -1754,7 +1822,7 @@
       const idleBob = player.isMoving ? Math.abs(Math.sin(player.walkPhase)) * 0.06 : Math.sin(now * 0.003) * 0.02;
       const runLean = player.isMoving ? 0.10 : 0;
       const actionKick = player.actionTimer > 0 ? Math.sin((player.actionTimer / 0.24) * Math.PI) : 0;
-      const px = player.x, py = player.y + idleBob, pz = player.z, yw = player.yaw;
+      const px = player.x, py = player.y + idleBob, pz = player.z, yw = player.visualYaw;
 
       const olivePants = [0.25, 0.42, 0.27];
       const bootLeather = [0.36, 0.25, 0.19];
@@ -1887,16 +1955,27 @@
     for (let idxBot = 0; idxBot < entities.bots.length; idxBot++) {
       const bot = entities.bots[idxBot];
       if (!bot.popped) {
-        const hop = Math.abs(Math.sin(now * 0.005 + idxBot)) * 0.35;
+        const sc = bot.isBoss ? 1.75 : 1.0;
+        const squish = bot.hitTimer > 0 ? 0.72 : 1.0;
+        const stretch = bot.hitTimer > 0 ? 1.18 : 1.0;
+        const hop = Math.abs(Math.sin(now * 0.005 + idxBot)) * 0.35 * sc;
         const botYaw = Math.atan2(player.x - bot.x, player.z - bot.z);
-        drawCyl(vp, bot.x, bot.y - 0.35, bot.z, 0.80, 0.04, 0.80, [0.10, 0.16, 0.14]);
-        drawSpherePart(vp, bot.x, bot.y + hop, bot.z, botYaw, 0, 0, 0, 0.92, 0.78, 0.92, [0.18, 0.84, 0.36]);
-        drawSpherePart(vp, bot.x, bot.y + hop, bot.z, botYaw, 0, 0.36, 0, 0.54, 0.24, 0.54, [0.34, 0.96, 0.52]);
-        drawSpherePart(vp, bot.x, bot.y + hop, bot.z, botYaw, -0.18, 0.12, 0.43, 0.14, 0.16, 0.06, [0.08, 0.10, 0.14]);
-        drawSpherePart(vp, bot.x, bot.y + hop, bot.z, botYaw,  0.18, 0.12, 0.43, 0.14, 0.16, 0.06, [0.08, 0.10, 0.14]);
-        drawSpherePart(vp, bot.x, bot.y + hop, bot.z, botYaw, -0.16, 0.16, 0.46, 0.05, 0.05, 0.04, [1.0, 1.0, 1.0]);
-        drawSpherePart(vp, bot.x, bot.y + hop, bot.z, botYaw,  0.20, 0.16, 0.46, 0.05, 0.05, 0.04, [1.0, 1.0, 1.0]);
-        drawCylPart(vp, bot.x, bot.y + hop, bot.z, botYaw, 0, 0.54, 0, 0.07, 0.20, 0.07, [0.34, 0.88, 0.24]);
+        const bodyCol = bot.hitTimer > 0 ? [1.0, 0.95, 0.55] : (bot.isBoss ? [0.72, 0.20, 0.92] : [0.18, 0.84, 0.36]);
+        const domeCol = bot.hitTimer > 0 ? [1.0, 1.0, 0.85] : (bot.isBoss ? [0.88, 0.38, 1.0] : [0.34, 0.96, 0.52]);
+        drawCyl(vp, bot.x, bot.y - 0.35 * sc, bot.z, 0.80 * sc, 0.04, 0.80 * sc, [0.10, 0.16, 0.14]);
+        drawSpherePart(vp, bot.x, bot.y + hop, bot.z, botYaw, 0, 0, 0, 0.92 * sc * stretch, 0.78 * sc * squish, 0.92 * sc * stretch, bodyCol);
+        drawSpherePart(vp, bot.x, bot.y + hop, bot.z, botYaw, 0, 0.36 * sc * squish, 0, 0.54 * sc, 0.24 * sc, 0.54 * sc, domeCol);
+        drawSpherePart(vp, bot.x, bot.y + hop, bot.z, botYaw, -0.18 * sc, 0.12 * sc, 0.43 * sc, 0.14 * sc, 0.16 * sc, 0.06 * sc, [0.08, 0.10, 0.14]);
+        drawSpherePart(vp, bot.x, bot.y + hop, bot.z, botYaw,  0.18 * sc, 0.12 * sc, 0.43 * sc, 0.14 * sc, 0.16 * sc, 0.06 * sc, [0.08, 0.10, 0.14]);
+        drawSpherePart(vp, bot.x, bot.y + hop, bot.z, botYaw, -0.16 * sc, 0.16 * sc, 0.46 * sc, 0.05 * sc, 0.05 * sc, 0.04 * sc, [1.0, 1.0, 1.0]);
+        drawSpherePart(vp, bot.x, bot.y + hop, bot.z, botYaw,  0.20 * sc, 0.16 * sc, 0.46 * sc, 0.05 * sc, 0.05 * sc, 0.04 * sc, [1.0, 1.0, 1.0]);
+        if (bot.isBoss) {
+          drawCylPart(vp, bot.x, bot.y + hop, bot.z, botYaw, 0, 0.54 * sc * squish, 0, 0.42 * sc, 0.18 * sc, 0.42 * sc, [1.0, 0.84, 0.18]);
+          drawConePart(vp, bot.x, bot.y + hop, bot.z, botYaw, -0.12 * sc, 0.68 * sc * squish, 0, 0.12 * sc, 0.18 * sc, 0.12 * sc, [1.0, 0.90, 0.25]);
+          drawConePart(vp, bot.x, bot.y + hop, bot.z, botYaw,  0.12 * sc, 0.68 * sc * squish, 0, 0.12 * sc, 0.18 * sc, 0.12 * sc, [1.0, 0.90, 0.25]);
+        } else {
+          drawCylPart(vp, bot.x, bot.y + hop, bot.z, botYaw, 0, 0.54, 0, 0.07, 0.20, 0.07, [0.34, 0.88, 0.24]);
+        }
       }
     }
     for (const b of entities.bolts) {
@@ -2040,6 +2119,10 @@
     }
     endBoxBatch();
 
+    if (state.screen === "PLAY") {
+      drawFxOverlay(vp);
+    }
+
     if (state.screen === "PLAY" && now - lastMinimapMs >= 80) {
       lastMinimapMs = now;
       drawMinimap();
@@ -2047,6 +2130,48 @@
         renderMapCanvas(ui.fullmapCanvas);
       }
     }
+  }
+
+  function drawFxOverlay(vp) {
+    if (!ui.fxCanvas) return;
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    if (ui.fxCanvas.width !== w || ui.fxCanvas.height !== h) {
+      ui.fxCanvas.width = w;
+      ui.fxCanvas.height = h;
+    }
+    const ctx = ui.fxCanvas.getContext("2d");
+    ctx.clearRect(0, 0, w, h);
+
+    if (state.combo > 1 && state.comboTimer > 0) {
+      ctx.save();
+      ctx.font = "800 18px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillStyle = "rgba(15, 23, 42, 0.72)";
+      ctx.fillText(`COMBO x${Math.min(4, state.combo)}!`, w / 2 + 2, 74);
+      ctx.fillStyle = "#38bdf8";
+      ctx.fillText(`COMBO x${Math.min(4, state.combo)}!`, w / 2, 72);
+      ctx.restore();
+    }
+
+    if (entities.popups.length === 0) return;
+    ctx.save();
+    ctx.font = "800 16px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    for (const pop of entities.popups) {
+      const cx = vp[0] * pop.x + vp[4] * pop.y + vp[8] * pop.z + vp[12];
+      const cy = vp[1] * pop.x + vp[5] * pop.y + vp[9] * pop.z + vp[13];
+      const cw = vp[3] * pop.x + vp[7] * pop.y + vp[11] * pop.z + vp[15];
+      if (cw <= 0.1) continue;
+      const sx = (cx / cw * 0.5 + 0.5) * w;
+      const sy = (-cy / cw * 0.5 + 0.5) * h;
+      ctx.globalAlpha = Math.max(0, Math.min(1, pop.life / pop.maxLife));
+      ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
+      ctx.fillText(pop.text, sx + 1.5, sy + 1.5);
+      ctx.fillStyle = pop.color;
+      ctx.fillText(pop.text, sx, sy);
+    }
+    ctx.restore();
   }
 
   function renderMapCanvas(targetCanvas) {
@@ -2543,6 +2668,7 @@
       if (e.code === "KeyV") { state.firstPerson = !state.firstPerson; syncHud(); }
       if (e.code === "KeyT") { ui.btnTime.click(); }
       if (e.code === "KeyM") { toggleMute(); }
+      if (e.code === "KeyQ") { triggerDash(); }
       if (e.code === "KeyE") handleSecondaryAction();
       if (e.code === "KeyZ") {
         const u = undoStack.pop();
@@ -2590,6 +2716,8 @@
 
     document.getElementById("touch-jump").ontouchstart = (e) => { e.preventDefault(); keys["Space"] = true; };
     document.getElementById("touch-jump").ontouchend = () => { keys["Space"] = false; };
+    const touchDash = document.getElementById("touch-dash");
+    if (touchDash) touchDash.ontouchstart = (e) => { e.preventDefault(); triggerDash(); };
     document.getElementById("touch-primary").ontouchstart = (e) => { e.preventDefault(); handlePrimaryAction(); };
     document.getElementById("touch-secondary").ontouchstart = (e) => { e.preventDefault(); handleSecondaryAction(); };
 
