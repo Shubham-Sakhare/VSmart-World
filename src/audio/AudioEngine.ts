@@ -12,6 +12,9 @@ export class AudioEngine {
   private musicGain: GainNode | null = null;
   private musicTimer: number | null = null;
   private noteStep = 0;
+  private rainSource: AudioBufferSourceNode | null = null;
+  private rainGain: GainNode | null = null;
+  private rainActive = false;
 
   masterVolume = 0.75;
   sfxVolume = 0.85;
@@ -50,6 +53,9 @@ export class AudioEngine {
     this.masterGain.gain.setTargetAtTime(effective, this.ctx.currentTime, 0.03);
     this.sfxGain.gain.setTargetAtTime(this.sfxVolume, this.ctx.currentTime, 0.03);
     this.musicGain.gain.setTargetAtTime(this.musicVolume * 0.22, this.ctx.currentTime, 0.08);
+    if (this.rainGain) {
+      this.rainGain.gain.setTargetAtTime(this.rainActive && !this.muted && !this.sdkMuted ? 0.085 : 0, this.ctx.currentTime, 0.15);
+    }
   }
 
   private playTone(freq: number, endFreq: number, duration: number, type: OscillatorType, gain = 0.14): void {
@@ -163,6 +169,49 @@ export class AudioEngine {
     setTimeout(() => this.playTone(880, 880, 0.28, 'sine', 0.13), 120);
   }
 
+  setRainAmbience(active: boolean): void {
+    this.rainActive = active;
+    if (!this.ctx || !this.sfxGain) return;
+    if (active && !this.rainSource) {
+      const len = this.ctx.sampleRate * 2;
+      const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * 0.45;
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 1250;
+      const gain = this.ctx.createGain();
+      gain.gain.value = 0;
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.sfxGain);
+      src.start();
+      this.rainSource = src;
+      this.rainGain = gain;
+    }
+    if (this.rainGain) {
+      const target = active && !this.muted && !this.sdkMuted ? 0.085 : 0;
+      this.rainGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.4);
+    }
+  }
+
+  playAnimalCall(kind: string): void {
+    if (kind === 'cow' || kind === 'horse') {
+      this.playTone(135, 108, 0.36, 'sawtooth', 0.055);
+    } else if (kind === 'chicken') {
+      this.playTone(620, 780, 0.09, 'triangle', 0.05);
+    } else {
+      this.playTone(320, 260, 0.16, 'triangle', 0.05);
+    }
+  }
+
+  playEnemyGrowl(): void {
+    this.playTone(120, 62, 0.28, 'sawtooth', 0.075);
+  }
+
   private startAmbientMusic(): void {
     if (this.musicTimer !== null) return;
     // Gentle pentatonic ambient chimes (original cozy sandbox vibe)
@@ -193,6 +242,9 @@ export class AudioEngine {
       clearInterval(this.musicTimer);
       this.musicTimer = null;
     }
+    try { this.rainSource?.stop(); } catch { /* ignore */ }
+    this.rainSource = null;
+    this.rainGain = null;
     void this.ctx?.close().catch(() => undefined);
     this.ctx = null;
   }

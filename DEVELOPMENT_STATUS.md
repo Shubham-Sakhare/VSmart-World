@@ -22,6 +22,18 @@
 | Phase 12 | Automated Vitest suite, TypeScript strict check, production build verification | Completed (17/17 tests passing) |
 | Phase 13 | Production bundle (`dist/` ~186 kB gzip) & CrazyGames submission docs + cover art | Completed |
 
+## v1.1 Polish Update (2027-01-01)
+- Added **First-Person 3D Held Hand / Item Viewmodel** ([`FirstPersonHand.ts`](./src/rendering/FirstPersonHand.ts)) showing textured blocks, stylized 3D pickaxe/axe/shovel/sword/bow/gems, walk bobbing, mining swing, and placement bounce.
+- Added **5-stage progressive procedural mining crack overlay** textures in `RenderEngine.ts`.
+- Added **dynamic held Torch/Lamp/Crystal PointLight** with subtle flame flicker + glowing cottage crystal beacon light.
+- Added **underwater lens tint overlay** (`headInWater`) and **elevated golden-morning Main Menu camera** framing the cottage & beacon.
+- Wired **Creative Mirror X/Z symmetry** toggles into the Blueprints modal and block placement.
+- Added **procedural rain ambience loop**, animal calls, and enemy growl SFX in `AudioEngine.ts`.
+- Added **mobile `DOWN`/`FLY` touch buttons** and `env(safe-area-inset-*)` notch padding.
+- Added **`VITE_CG_ADS_ENABLED`** env flag (`.env.example`) for ad-free CrazyGames Basic Launch builds.
+- Added `tests/creative_tools.test.ts` bringing automated suite to **20 tests**.
+- Added inline SVG favicon and immediate `pushHudSnapshot()` sync behind modals.
+
 ## Honest Notes
 - **Multiplayer:** Uses a real WebSocket protocol (`src/multiplayer/MultiplayerClient.ts` + `server/index.mjs`). No fake bots are used. To play online with friends, deploy or run `node server/index.mjs` and enter the `ws://` / `wss://` server URL in the Multiplayer modal.
 - **CrazyGames SDK:** Initialized defensively; falls back cleanly to `standalone` mode when hosted outside CrazyGames or offline.

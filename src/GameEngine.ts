@@ -29,6 +29,7 @@ import { getItem } from './gameplay/ItemRegistry';
 import { createDailyChallenges, createEmptyStats, createInitialQuests, ProgressionSystem } from './gameplay/ProgressionSystem';
 import { SurvivalSystem } from './gameplay/SurvivalSystem';
 import { MultiplayerClient } from './multiplayer/MultiplayerClient';
+import { FirstPersonHand } from './rendering/FirstPersonHand';
 import { ParticleSystem } from './rendering/ParticleSystem';
 import { RenderEngine } from './rendering/RenderEngine';
 import { SaveSystem } from './save/SaveSystem';
@@ -48,6 +49,7 @@ export class GameEngine {
   private renderEngine: RenderEngine;
   private atlas: AtlasBundle;
   private particles: ParticleSystem;
+  private hand: FirstPersonHand;
   private audio = new AudioEngine();
   private sdk = new CrazyGamesBridge();
   private saveSystem = new SaveSystem();
@@ -110,6 +112,7 @@ export class GameEngine {
     this.atlas = buildTextureAtlas();
     this.particles = new ParticleSystem(this.renderEngine.scene);
     this.particles.enabled = this.settings.particlesEnabled;
+    this.hand = new FirstPersonHand(this.renderEngine.camera, this.atlas.canvas, this.profile.skinId);
     this.player = new PlayerController(this.renderEngine.scene, this.profile.skinId);
     this.player.autoJump = this.settings.autoJump;
     this.player.setCameraMode(this.settings.cameraMode);
@@ -160,6 +163,11 @@ export class GameEngine {
       copySelection: (name) => this.handleCopySelection(name),
       undo: () => this.handleUndo(),
       redo: () => this.handleRedo(),
+      toggleSymmetry: (axis) => {
+        if (axis === 'x') this.creativeTools.symmetryX = !this.creativeTools.symmetryX;
+        else this.creativeTools.symmetryZ = !this.creativeTools.symmetryZ;
+        this.ui.toast(`Mirror ${axis.toUpperCase()} ${(axis === 'x' ? this.creativeTools.symmetryX : this.creativeTools.symmetryZ) ? 'enabled' : 'disabled'}`);
+      },
       claimQuest: (qid) => this.handleClaimQuest(qid),
       summonBoss: () => this.handleSummonBoss(),
       toggleCamera: () => this.toggleCameraMode(),
@@ -256,12 +264,14 @@ export class GameEngine {
     };
     this.survival.onWeatherChange = (w) => {
       this.renderEngine.setWeather(w);
+      this.audio.setRainAmbience(w === 'rain');
       if (this.screen === 'playing') {
         this.ui.toast(w === 'clear' ? 'The skies have cleared.' : w === 'rain' ? 'Rain is falling…' : 'Snowflakes are drifting down…');
       }
     };
 
     this.entities.onPlayerHit = (dmg, name) => {
+      this.audio.playEnemyGrowl();
       if (this.survival.takeDamage(dmg, name, this.inv.getTotalDefense(), this.isCreative())) {
         this.ui.toast(`Defeated by ${name}!`);
       }
@@ -701,11 +711,14 @@ export class GameEngine {
       prog: this.prog,
       mode: this.activeWorldSettings.mode,
       sdkEnv: this.sdk.environment,
+      adsEnabled: this.sdk.adsEnabled,
       mpState: this.mp.state,
       mpRoom: this.mp.roomCode,
       rotationDeg: this.creativeTools.rotationSteps * 90,
       hasSelA: Boolean(this.creativeTools.posA),
       hasSelB: Boolean(this.creativeTools.posB),
+      symX: this.creativeTools.symmetryX,
+      symZ: this.creativeTools.symmetryZ,
       canUndo: this.creativeTools.canUndo(),
       canRedo: this.creativeTools.canRedo(),
       worldName: this.activeMeta?.name,
@@ -731,6 +744,7 @@ export class GameEngine {
   private handleLeftTap(): void {
     if (!this.world || this.screen !== 'playing') return;
     this.player.avatar.triggerSwing();
+    this.hand.triggerSwing(0.22);
 
     const eye = this.player.getEyePosition();
     const dir = this.player.getLookDirection();
@@ -765,6 +779,18 @@ export class GameEngine {
     }
   }
 
+  private getSymmetryCoords(x: number, y: number, z: number): Array<{ x: number; y: number; z: number }> {
+    const out = [{ x, y, z }];
+    const ax = 6;
+    const az = 6;
+    const mx = ax * 2 - x;
+    const mz = az * 2 - z;
+    if (this.creativeTools.symmetryX && mx !== x) out.push({ x: mx, y, z });
+    if (this.creativeTools.symmetryZ && mz !== z) out.push({ x, y, z: mz });
+    if (this.creativeTools.symmetryX && this.creativeTools.symmetryZ && mx !== x && mz !== z) out.push({ x: mx, y, z: mz });
+    return out;
+  }
+
   private handleRightTap(): void {
     if (!this.world || this.screen !== 'playing' || this.placeCooldown > 0) return;
 
@@ -774,6 +800,7 @@ export class GameEngine {
     if (def?.category === 'food' && this.survival.eatItem(def.id)) {
       if (!this.isCreative()) this.inv.consumeSelected(1);
       this.audio.playEat();
+      this.hand.triggerBounce();
       this.prog.stats.foodEaten++;
       this.ui.refreshHotbar(this.inv);
       this.placeCooldown = 0.25;
@@ -789,18 +816,26 @@ export class GameEngine {
         return;
       }
 
-      // Place selected block
+      // Place selected block (with optional Creative Mirror X/Z symmetry)
       if (def?.blockId !== undefined) {
         const pp = this.currentHit.placePos;
         if (!this.player.checkBlockOverlap(pp.x, pp.y, pp.z) || !getBlock(def.blockId).solid) {
-          const prev = this.world.getBlock(pp.x, pp.y, pp.z);
-          if (this.world.setBlock(pp.x, pp.y, pp.z, def.blockId)) {
-            this.creativeTools.pushUndo({ changes: [{ x: pp.x, y: pp.y, z: pp.z, prev, next: def.blockId }] });
-            this.mp.sendBlockSet(pp.x, pp.y, pp.z, def.blockId);
+          const targets = this.isCreative() ? this.getSymmetryCoords(pp.x, pp.y, pp.z) : [pp];
+          const changes: Array<{ x: number; y: number; z: number; prev: number; next: number }> = [];
+          for (const t of targets) {
+            const prev = this.world.getBlock(t.x, t.y, t.z);
+            if (this.world.setBlock(t.x, t.y, t.z, def.blockId)) {
+              changes.push({ x: t.x, y: t.y, z: t.z, prev, next: def.blockId });
+              this.mp.sendBlockSet(t.x, t.y, t.z, def.blockId);
+            }
+          }
+          if (changes.length > 0) {
+            this.creativeTools.pushUndo({ changes });
+            this.hand.triggerBounce();
             if (!this.isCreative()) this.inv.consumeSelected(1);
             this.audio.playPlace(getBlock(def.blockId).sound);
             this.particles.burst(pp.x + 0.5, pp.y + 0.5, pp.z + 0.5, getBlock(def.blockId).color, 6, 2.2);
-            this.prog.stats.blocksPlaced++;
+            this.prog.stats.blocksPlaced += changes.length;
             const bonus = this.prog.recordDaily('daily_build', 1);
             if (bonus) { this.profile.totalCoins += bonus; this.ui.toast(`Daily Complete! +${bonus} Coins`); }
             this.prog.refresh();
@@ -1076,6 +1111,7 @@ export class GameEngine {
     }
     this.profile.skinId = skinId;
     this.player.avatar.setSkin(skinId);
+    this.hand.setSkin(skinId);
     this.saveSystem.saveProfile(this.profile);
     this.renderCurrentScreen();
   }
@@ -1160,15 +1196,17 @@ export class GameEngine {
       this.particles.enabled = quality.particles;
     }
 
-    // Menu live 3D showcase orbit
+    // Menu live 3D showcase orbit (elevated golden-morning framing over the Explorer Cottage)
     if (this.screen === 'menu' || this.screen === 'loading') {
+      this.hand.update(dt, 0, false, false);
       this.menuOrbitAngle += dt * 0.14;
-      const r = 24;
-      const cx = 6 + Math.cos(this.menuOrbitAngle) * r;
-      const cz = 6 + Math.sin(this.menuOrbitAngle) * r;
-      this.renderEngine.camera.position.set(cx, 35, cz);
-      this.renderEngine.camera.lookAt(6, 25, 6);
-      this.renderEngine.updateEnvironment(dt, 0.24, 6, 26, 6);
+      const r = 16.5;
+      const cx = 6.5 + Math.cos(this.menuOrbitAngle) * r;
+      const cz = 6.5 + Math.sin(this.menuOrbitAngle) * r;
+      this.renderEngine.camera.position.set(cx, 37 + Math.sin(this.menuOrbitAngle * 2) * 1.2, cz);
+      this.renderEngine.camera.lookAt(6.5, 26.5, 6.5);
+      this.renderEngine.updateEnvironment(dt, 0.25, 6.5, 27, 6.5, '#cfe9f7');
+      this.renderEngine.updateHeldLight({ x: 6.5, y: 28, z: 6.5 }, null, 0);
       this.particles.update(dt);
       this.entities.update(dt, { x: 6, y: 26, z: 6 }, this.renderEngine.camera.position, this.world!, { isNight: false, difficulty: 'peaceful', creative: true, paused: false });
       this.renderEngine.render();
@@ -1181,6 +1219,7 @@ export class GameEngine {
     this.attackCooldown = Math.max(0, this.attackCooldown - dt);
 
     const activePlay = this.screen === 'playing' && !this.pausedByAd;
+    let isMiningNow = false;
     if (activePlay) {
       const moveInput = this.input.sampleMoveInput();
       this.player.update(dt, moveInput, this.world, this.survival.stamina / this.survival.maxStamina, this.isCreative());
@@ -1197,8 +1236,8 @@ export class GameEngine {
       this.currentHit = this.world.raycast(this.player.getEyePosition(), this.player.getLookDirection(), 6.5);
 
       // Continuous mining hold
-      const isMining = (this.input.mouseDownLeft || this.input.touchMine) && !this.isCreative();
-      if (isMining && this.currentHit) {
+      isMiningNow = (this.input.mouseDownLeft || this.input.touchMine) && !this.isCreative();
+      if (isMiningNow && this.currentHit) {
         const key = `${this.currentHit.blockPos.x},${this.currentHit.blockPos.y},${this.currentHit.blockPos.z}`;
         if (key !== this.miningKey) {
           this.miningKey = key;
@@ -1228,6 +1267,20 @@ export class GameEngine {
 
       this.renderEngine.setTargetHighlight(this.currentHit?.blockPos ?? null, this.miningProgress);
 
+      // Update first-person held item viewmodel & dynamic torch/crystal light
+      const selId = this.inv.getSelected()?.id ?? null;
+      this.hand.setHeldItem(selId);
+      const speedHoriz = Math.hypot(this.player.velocity.x, this.player.velocity.z);
+      this.hand.update(dt, speedHoriz, isMiningNow, this.player.cameraMode === 'first');
+
+      if (selId === 'torch' || selId === 'lamp_off' || selId === 'lamp_on') {
+        this.renderEngine.updateHeldLight(this.player.getEyePosition(), '#ffba52', 1.85);
+      } else if (selId === 'crystal_block' || selId === 'star_crystal') {
+        this.renderEngine.updateHeldLight(this.player.getEyePosition(), '#45f5c6', 1.6);
+      } else {
+        this.renderEngine.updateHeldLight(this.player.position, null, 0);
+      }
+
       // Survival, Furnaces, Multiplayer, Autosave
       this.survival.update(dt, {
         creative: this.isCreative(),
@@ -1249,6 +1302,8 @@ export class GameEngine {
         void this.saveActiveWorld(false);
         this.saveSystem.saveProfile(this.profile);
       }
+    } else {
+      this.hand.update(dt, 0, false, false);
     }
 
     const curBiome = this.world.getBiomeAt(this.player.position.x, this.player.position.z);
@@ -1271,45 +1326,14 @@ export class GameEngine {
     this.renderEngine.render();
 
     if (activePlay) {
-      const hour = Math.floor(((this.survival.timeOfDay + 0.25) % 1) * 24);
-      const min = Math.floor((((this.survival.timeOfDay + 0.25) % 1) * 24 - hour) * 60);
-      this.ui.updateHUD(
-        {
-          x: this.player.position.x,
-          y: this.player.position.y,
-          z: this.player.position.z,
-          yaw: this.player.yaw,
-          biome: BIOMES[curBiome].name,
-          dayCount: this.survival.dayCount,
-          timeLabel: `${String(hour).padStart(2, '0')}:${String(min).padStart(2, '0')}`,
-          weather: this.survival.weather,
-          fps: this.avgFps,
-          chunks: this.world.getLoadedChunkCount(),
-          mode: this.activeWorldSettings.mode,
-          flying: this.player.isFlying,
-          cameraMode: this.player.cameraMode,
-          pointerLocked: this.input.pointerLocked,
-          interactLabel: this.getInteractLabel(),
-          damageFlash: this.survival.getDamageFlash(),
-          oxygen: this.survival.oxygen,
-          headInWater: this.player.headInWater,
-          mpState: this.mp.state,
-          mpRoom: this.mp.roomCode,
-          mpCount: this.mp.getPlayerCount(),
-          sdkEnv: this.sdk.environment,
-          selectedName: getItem(this.inv.getSelected()?.id)?.name ?? '',
-          coins: this.survival.coins,
-          level: this.survival.level,
-        },
-        this.survival,
-        (ctx, w, h) => this.drawMinimap(ctx, w, h)
-      );
+      this.pushHudSnapshot();
     }
   };
 
   dispose(): void {
     cancelAnimationFrame(this.rafId);
     this.input.dispose();
+    this.hand.dispose();
     this.world?.dispose();
     this.entities.dispose();
     this.mp.dispose();

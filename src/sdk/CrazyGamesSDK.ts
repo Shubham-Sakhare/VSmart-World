@@ -120,9 +120,11 @@ export class CrazyGamesBridge {
     }
   }
 
+  readonly adsEnabled: boolean = String(import.meta.env?.VITE_CG_ADS_ENABLED ?? 'true').toLowerCase() !== 'false';
+
   requestAd(type: 'midgame' | 'rewarded', onDone: (rewarded: boolean) => void): void {
     const sdk = window.CrazyGames?.SDK;
-    if (!this.initialized || this.environment === 'disabled' || !sdk?.ad?.requestAd || this.adPlaying) {
+    if (!this.adsEnabled || !this.initialized || this.environment === 'disabled' || !sdk?.ad?.requestAd || this.adPlaying) {
       onDone(type === 'rewarded' ? false : true);
       return;
     }

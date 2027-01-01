@@ -54,6 +54,7 @@ export interface UIActions {
   copySelection: (name: string) => void;
   undo: () => void;
   redo: () => void;
+  toggleSymmetry: (axis: 'x' | 'z') => void;
   claimQuest: (questId: string) => void;
   summonBoss: () => void;
   toggleCamera: () => void;
@@ -129,6 +130,7 @@ export class UIManager {
     interactPrompt: HTMLElement;
     lockHint: HTMLElement;
     damageFlash: HTMLElement;
+    underwaterTint: HTMLElement;
     hotbar: HTMLElement;
     minimap: HTMLCanvasElement;
     chatMsgs: HTMLElement;
@@ -195,11 +197,14 @@ export class UIManager {
       prog: ProgressionSystem;
       mode: GameMode;
       sdkEnv: string;
+      adsEnabled: boolean;
       mpState: ConnectionState;
       mpRoom: string;
       rotationDeg: number;
       hasSelA: boolean;
       hasSelB: boolean;
+      symX: boolean;
+      symZ: boolean;
       canUndo: boolean;
       canRedo: boolean;
       worldName?: string;
@@ -222,18 +227,18 @@ export class UIManager {
     // Always render HUD underneath active gameplay/modals
     this.renderHUD(ctx.settings, ctx.inv, ctx.mode);
 
-    if (screen === 'paused') this.renderPause(ctx.worldName ?? 'World', ctx.sdkEnv);
+    if (screen === 'paused') this.renderPause(ctx.worldName ?? 'World', ctx.sdkEnv, ctx.adsEnabled);
     else if (screen === 'inventory') this.renderInventoryModal(ctx.inv, ctx.mode);
     else if (screen === 'crafting') this.renderCraftingModal(ctx.inv);
     else if (screen === 'chest' && this.activeChest) this.renderChestModal(this.activeChest, ctx.inv);
     else if (screen === 'furnace' && this.activeFurnace) this.renderFurnaceModal(this.activeFurnace, ctx.inv);
     else if (screen === 'npc' && this.activeNpc) this.renderNpcModal(this.activeNpc, ctx.inv);
-    else if (screen === 'blueprints') this.renderBlueprintsModal(ctx.profile, ctx.rotationDeg, ctx.hasSelA, ctx.hasSelB, ctx.canUndo, ctx.canRedo);
+    else if (screen === 'blueprints') this.renderBlueprintsModal(ctx.profile, ctx.rotationDeg, ctx.hasSelA, ctx.hasSelB, ctx.symX, ctx.symZ, ctx.canUndo, ctx.canRedo);
     else if (screen === 'quests') this.renderQuestsModal(ctx.prog, ctx.survival);
     else if (screen === 'settings') this.renderSettingsModal(ctx.settings);
     else if (screen === 'multiplayer') this.renderMultiplayerModal(ctx.mpState, ctx.mpRoom, ctx.settings);
     else if (screen === 'profile') this.renderProfileModal(ctx.profile, ctx.settings);
-    else if (screen === 'death') this.renderDeathModal(ctx.sdkEnv);
+    else if (screen === 'death') this.renderDeathModal(ctx.sdkEnv, ctx.adsEnabled);
   }
 
   private renderMenu(settings: GameSettings, profile: ProfileData, sdkEnv: string): void {
@@ -393,6 +398,7 @@ export class UIManager {
     const hud = document.createElement('div');
     hud.className = 'hud-layer';
     hud.innerHTML = `
+      <div id="underwater-tint" class="underwater-tint"></div>
       <div id="damage-flash" class="damage-flash"></div>
       <div class="crosshair"></div>
       <div id="lock-hint" class="lock-hint ${showMobile ? 'hidden' : ''}">Click canvas to look · ESC pause · E bag · C craft</div>
@@ -441,6 +447,8 @@ export class UIManager {
             <button id="mob-place" class="mob-btn amber">PLACE</button>
             <button id="mob-use" class="mob-btn">USE</button>
             <button id="mob-jump" class="mob-btn accent">JUMP</button>
+            <button id="mob-crouch" class="mob-btn sm">DOWN</button>
+            <button id="mob-fly" class="mob-btn sm">FLY</button>
           </div>
         </div>
       ` : ''}
@@ -462,6 +470,7 @@ export class UIManager {
       interactPrompt: hud.querySelector('#interact-prompt') as HTMLElement,
       lockHint: hud.querySelector('#lock-hint') as HTMLElement,
       damageFlash: hud.querySelector('#damage-flash') as HTMLElement,
+      underwaterTint: hud.querySelector('#underwater-tint') as HTMLElement,
       hotbar: hud.querySelector('#hud-hotbar') as HTMLElement,
       minimap: hud.querySelector('#hud-minimap') as HTMLCanvasElement,
       chatMsgs: hud.querySelector('#chat-msgs') as HTMLElement,
@@ -535,6 +544,8 @@ export class UIManager {
     holdBtn('#mob-jump', 'jump');
     holdBtn('#mob-mine', 'mine');
     holdBtn('#mob-place', 'place');
+    holdBtn('#mob-crouch', 'crouch');
+    hud.querySelector('#mob-fly')?.addEventListener('touchstart', (e) => { e.preventDefault(); this.actions.toggleFly(); }, { passive: false });
     hud.querySelector('#mob-use')?.addEventListener('touchstart', (e) => { e.preventDefault(); this.actions.onMobileInteract(); }, { passive: false });
   }
 
@@ -593,6 +604,9 @@ export class UIManager {
     }
     if (this.hudEls.damageFlash) {
       this.hudEls.damageFlash.style.opacity = String(Math.min(1, snap.damageFlash));
+    }
+    if (this.hudEls.underwaterTint) {
+      this.hudEls.underwaterTint.classList.toggle('active', snap.headInWater);
     }
     if (this.hudEls.minimap) {
       const ctx = this.hudEls.minimap.getContext('2d');
@@ -814,18 +828,20 @@ export class UIManager {
     });
   }
 
-  private renderBlueprintsModal(profile: ProfileData, rotDeg: number, hasA: boolean, hasB: boolean, canUndo: boolean, canRedo: boolean): void {
+  private renderBlueprintsModal(profile: ProfileData, rotDeg: number, hasA: boolean, hasB: boolean, symX: boolean, symZ: boolean, canUndo: boolean, canRedo: boolean): void {
     const allBps = [...BUILTIN_BLUEPRINTS, ...profile.blueprints];
     const backdrop = this.makeModal('Building Tools & Blueprints', `
       <div class="row" style="flex-wrap:wrap;">
         <button id="bp-rot" class="btn btn-sm">Rotate: ${rotDeg}°</button>
+        <button id="bp-symx" class="btn btn-sm ${symX ? 'btn-primary' : ''}">Mirror X ${symX ? 'ON' : 'OFF'}</button>
+        <button id="bp-symz" class="btn btn-sm ${symZ ? 'btn-primary' : ''}">Mirror Z ${symZ ? 'ON' : 'OFF'}</button>
         <button id="bp-posa" class="btn btn-sm">Set Corner A ${hasA ? '✓' : ''}</button>
         <button id="bp-posb" class="btn btn-sm">Set Corner B ${hasB ? '✓' : ''}</button>
         <button id="bp-copy" class="btn btn-sm btn-amber">Save Selection</button>
         <button id="bp-undo" class="btn btn-sm" ${canUndo ? '' : 'disabled'}>Undo</button>
         <button id="bp-redo" class="btn btn-sm" ${canRedo ? '' : 'disabled'}>Redo</button>
       </div>
-      <p class="muted" style="margin:0;">Stamp architectural templates directly in front of you. Undo/Redo reverses the last blueprint paste.</p>
+      <p class="muted" style="margin:0;">Stamp architectural templates directly in front of you. Mirror X/Z clones placed blocks across the outpost center (X=6, Z=6). Undo/Redo reverses edits.</p>
       <div class="recipe-list">
         ${allBps.map((bp) => `
           <div class="recipe-card ready">
@@ -837,6 +853,8 @@ export class UIManager {
       </div>
     `);
     backdrop.querySelector('#bp-rot')?.addEventListener('click', () => { this.actions.rotateBlueprint(); this.actions.setScreen('blueprints'); });
+    backdrop.querySelector('#bp-symx')?.addEventListener('click', () => { this.actions.toggleSymmetry('x'); this.actions.setScreen('blueprints'); });
+    backdrop.querySelector('#bp-symz')?.addEventListener('click', () => { this.actions.toggleSymmetry('z'); this.actions.setScreen('blueprints'); });
     backdrop.querySelector('#bp-posa')?.addEventListener('click', () => { this.actions.setSelectionPos('A'); this.actions.setScreen('blueprints'); });
     backdrop.querySelector('#bp-posb')?.addEventListener('click', () => { this.actions.setSelectionPos('B'); this.actions.setScreen('blueprints'); });
     backdrop.querySelector('#bp-copy')?.addEventListener('click', () => {
@@ -1077,7 +1095,7 @@ export class UIManager {
     });
   }
 
-  private renderPause(worldName: string, sdkEnv: string): void {
+  private renderPause(worldName: string, sdkEnv: string, adsEnabled: boolean): void {
     const backdrop = this.makeModal(`Paused — ${worldName}`, `
       <div class="col" style="gap:9px;">
         <button id="p-resume" class="btn btn-primary btn-block">Resume Game</button>
@@ -1087,7 +1105,7 @@ export class UIManager {
           <button id="p-mp" class="btn">Multiplayer</button>
         </div>
         <button id="p-respawn" class="btn btn-block">Teleport to Spawn</button>
-        ${sdkEnv !== 'standalone' ? `<button id="p-reward" class="btn btn-amber btn-block">Watch Ad: Full Heal + 50 Coins</button>` : ''}
+        ${adsEnabled && sdkEnv !== 'standalone' ? `<button id="p-reward" class="btn btn-amber btn-block">Watch Ad: Full Heal + 50 Coins</button>` : ''}
         <button id="p-menu" class="btn btn-danger btn-block">Save &amp; Return to Menu</button>
       </div>
     `, true);
@@ -1100,12 +1118,12 @@ export class UIManager {
     backdrop.querySelector('#p-menu')?.addEventListener('click', () => this.actions.exitToMenu());
   }
 
-  private renderDeathModal(sdkEnv: string): void {
+  private renderDeathModal(sdkEnv: string, adsEnabled: boolean): void {
     const backdrop = this.makeModal('You Were Defeated!', `
       <p class="muted" style="margin:0;text-align:center;">Your adventure isn't over yet. Respawn at your home outpost and keep exploring!</p>
       <div class="col" style="gap:10px;">
         <button id="d-respawn" class="btn btn-primary btn-block">Respawn at Outpost</button>
-        ${sdkEnv !== 'standalone' ? `<button id="d-revive-ad" class="btn btn-amber btn-block">Watch Ad: Revive &amp; Keep Gear</button>` : ''}
+        ${adsEnabled && sdkEnv !== 'standalone' ? `<button id="d-revive-ad" class="btn btn-amber btn-block">Watch Ad: Revive &amp; Keep Gear</button>` : ''}
         <button id="d-menu" class="btn btn-danger btn-block">Return to Menu</button>
       </div>
     `, true);

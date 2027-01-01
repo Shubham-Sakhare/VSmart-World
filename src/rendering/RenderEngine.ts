@@ -17,7 +17,11 @@ export class RenderEngine {
   readonly weatherPoints: THREE.Points;
   readonly highlightBox: THREE.LineSegments;
   readonly crackOverlay: THREE.Mesh;
+  readonly heldLight: THREE.PointLight;
+  readonly beaconLight: THREE.PointLight;
 
+  private crackTextures: THREE.CanvasTexture[] = [];
+  private activeCrackStage = -1;
   private weatherPos: Float32Array;
   private weatherMode: WeatherType = 'clear';
   private shadowEnabled = true;
@@ -147,15 +151,72 @@ export class RenderEngine {
     this.highlightBox.visible = false;
     this.scene.add(this.highlightBox);
 
-    // Mining progress pulsing cube overlay
+    // Build 5 progressive procedural mining crack textures
+    this.crackTextures = this.buildCrackTextures();
     this.crackOverlay = new THREE.Mesh(
       new THREE.BoxGeometry(1.022, 1.022, 1.022),
-      new THREE.MeshBasicMaterial({ color: '#0b0e12', transparent: true, opacity: 0, depthWrite: false })
+      new THREE.MeshBasicMaterial({
+        map: this.crackTextures[0],
+        transparent: true,
+        opacity: 0.92,
+        depthWrite: false,
+      })
     );
     this.crackOverlay.visible = false;
     this.scene.add(this.crackOverlay);
 
+    // Lightweight dynamic torch/crystal hand light + cottage crystal beacon light
+    this.heldLight = new THREE.PointLight('#ffae4a', 0, 14, 1.6);
+    this.scene.add(this.heldLight);
+
+    this.beaconLight = new THREE.PointLight('#45f5c6', 1.4, 22, 1.4);
+    this.beaconLight.position.set(6.5, 33, 6.5);
+    this.scene.add(this.beaconLight);
+
+    // Add camera to scene so first-person hand viewmodel renders in world space
+    this.scene.add(this.camera);
+
     window.addEventListener('resize', this.handleResize);
+  }
+
+  private buildCrackTextures(): THREE.CanvasTexture[] {
+    const out: THREE.CanvasTexture[] = [];
+    const lines: Array<Array<[number, number, number, number]>> = [
+      [[8, 8, 5, 5], [8, 8, 11, 6]],
+      [[8, 8, 3, 2], [8, 8, 13, 4], [8, 8, 6, 13]],
+      [[8, 8, 2, 1], [8, 8, 14, 3], [8, 8, 5, 15], [8, 8, 13, 12], [5, 5, 1, 9]],
+      [[8, 8, 1, 1], [8, 8, 15, 2], [8, 8, 4, 15], [8, 8, 14, 14], [4, 5, 0, 11], [11, 6, 16, 9], [7, 11, 11, 16]],
+      [[8, 8, 0, 0], [8, 8, 16, 1], [8, 8, 2, 16], [8, 8, 15, 15], [3, 4, 0, 12], [11, 5, 16, 9], [6, 11, 12, 16], [3, 2, 9, 0], [12, 12, 8, 16]],
+    ];
+    for (let s = 0; s < lines.length; s++) {
+      const c = document.createElement('canvas');
+      c.width = 16;
+      c.height = 16;
+      const ctx = c.getContext('2d')!;
+      ctx.clearRect(0, 0, 16, 16);
+      ctx.strokeStyle = 'rgba(10, 14, 18, 0.9)';
+      ctx.lineWidth = 1.2;
+      for (const [x0, y0, x1, y1] of lines[s]) {
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x1, y1);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+      ctx.lineWidth = 0.6;
+      for (const [x0, y0, x1, y1] of lines[s]) {
+        ctx.beginPath();
+        ctx.moveTo(x0 + 0.6, y0 + 0.6);
+        ctx.lineTo(x1 + 0.6, y1 + 0.6);
+        ctx.stroke();
+      }
+      const tex = new THREE.CanvasTexture(c);
+      tex.magFilter = THREE.NearestFilter;
+      tex.minFilter = THREE.NearestFilter;
+      tex.colorSpace = THREE.SRGBColorSpace;
+      out.push(tex);
+    }
+    return out;
   }
 
   handleResize = (): void => {
@@ -277,6 +338,17 @@ export class RenderEngine {
     }
   }
 
+  updateHeldLight(pos: { x: number; y: number; z: number }, colorHex: string | null, intensity: number): void {
+    if (!colorHex || intensity <= 0) {
+      this.heldLight.intensity = 0;
+      return;
+    }
+    this.heldLight.position.set(pos.x, pos.y, pos.z);
+    this.heldLight.color.set(colorHex);
+    const flicker = 0.92 + Math.sin(performance.now() * 0.011) * 0.08;
+    this.heldLight.intensity = intensity * flicker;
+  }
+
   setTargetHighlight(pos: { x: number; y: number; z: number } | null, miningProgress = 0): void {
     if (!pos) {
       this.highlightBox.visible = false;
@@ -285,10 +357,16 @@ export class RenderEngine {
     }
     this.highlightBox.visible = true;
     this.highlightBox.position.set(pos.x + 0.5, pos.y + 0.5, pos.z + 0.5);
-    if (miningProgress > 0.02) {
+    if (miningProgress > 0.02 && this.crackTextures.length > 0) {
+      const stage = Math.min(this.crackTextures.length - 1, Math.floor(miningProgress * this.crackTextures.length));
+      if (stage !== this.activeCrackStage) {
+        this.activeCrackStage = stage;
+        const mat = this.crackOverlay.material as THREE.MeshBasicMaterial;
+        mat.map = this.crackTextures[stage];
+        mat.needsUpdate = true;
+      }
       this.crackOverlay.visible = true;
       this.crackOverlay.position.set(pos.x + 0.5, pos.y + 0.5, pos.z + 0.5);
-      (this.crackOverlay.material as THREE.MeshBasicMaterial).opacity = Math.min(0.65, miningProgress * 0.68);
     } else {
       this.crackOverlay.visible = false;
     }
