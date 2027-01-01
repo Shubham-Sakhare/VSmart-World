@@ -1630,7 +1630,13 @@
       const nz = Math.max(4, Math.min(WORLD_SIZE - 4, v.z + vz * dt));
       const gy = getGroundY(nx, nz);
       const inLake = getBlock(Math.floor(nx), Math.floor(gy - 1), Math.floor(nz)) === 7 || getBlock(Math.floor(nx), 5, Math.floor(nz)) === 7;
-      if ((v.kind === "BOAT" && inLake) || (v.kind === "JEEP" && !inLake)) {
+      let hitObs = false;
+      if (v.kind === "JEEP") {
+        if (entities.house && Math.abs(nx - entities.house.x) < 3.1 && Math.abs(nz - entities.house.z) < 3.1) hitObs = true;
+        for (const tr of entities.trees) { if (Math.hypot(nx - tr.x, nz - tr.z) < 1.2) { hitObs = true; break; } }
+        for (const rk of entities.rocks) { if (Math.hypot(nx - rk.x, nz - rk.z) < rk.sx * 0.6 + 0.8) { hitObs = true; break; } }
+      }
+      if (!hitObs && ((v.kind === "BOAT" && inLake) || (v.kind === "JEEP" && !inLake))) {
         v.x = nx;
         v.z = nz;
         v.y = v.kind === "BOAT" ? 5.85 : gy;
@@ -1668,7 +1674,7 @@
       const nz = player.z + player.vz * dt;
       if (!collidesPlayer(nx, player.y, player.z)) {
         player.x = nx;
-      } else if (player.onGround && !collidesPlayer(nx, player.y + 1.05, player.z)) {
+      } else if ((player.onGround || player.swimming) && !collidesPlayer(nx, player.y + 1.05, player.z)) {
         player.x = nx;
         player.y += 0.55;
       } else {
@@ -1676,7 +1682,7 @@
       }
       if (!collidesPlayer(player.x, player.y, nz)) {
         player.z = nz;
-      } else if (player.onGround && !collidesPlayer(player.x, player.y + 1.05, nz)) {
+      } else if ((player.onGround || player.swimming) && !collidesPlayer(player.x, player.y + 1.05, nz)) {
         player.z = nz;
         player.y += 0.55;
       } else {
@@ -1697,6 +1703,18 @@
         player.vy = 0;
       } else {
         player.y = Math.min(WORLD_HEIGHT + 6, ny);
+      }
+    } else if (player.swimming) {
+      player.vy += ((5.05 - player.y) * 6.0 - player.vy) * Math.min(1, dt * 6);
+      if (keys["Space"] || padJumpHeld) player.vy = 7.2;
+      const ny = player.y + player.vy * dt;
+      if (player.vy < 0 && isSolidAt(player.x, ny, player.z)) {
+        player.y = Math.floor(ny) + 1;
+        player.vy = 0;
+        player.onGround = true;
+      } else {
+        player.y = ny;
+        player.onGround = false;
       }
     } else {
       player.vy -= 22 * dt;
@@ -2849,6 +2867,27 @@
       }
     }
 
+    // Explorer House (warm brown)
+    if (entities.house) {
+      ctx.fillStyle = "#b45309";
+      const hSz = Math.max(6, Math.round(scale * 4.2));
+      ctx.fillRect(entities.house.x * scale - hSz / 2, entities.house.z * scale - hSz / 2, hSz, hSz);
+    }
+
+    // Ranger Kai NPC (orange dot)
+    if (entities.npc) {
+      ctx.fillStyle = "#fb923c";
+      ctx.beginPath();
+      ctx.arc(entities.npc.x * scale, entities.npc.z * scale, Math.max(3.5, scale * 0.8), 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Vehicles (cyan squares)
+    ctx.fillStyle = "#22d3ee";
+    for (const v of entities.vehicles) {
+      ctx.fillRect(v.x * scale - starSz / 2, v.z * scale - starSz / 2, starSz + 1, starSz + 1);
+    }
+
     // Player arrow
     ctx.save();
     ctx.translate(player.x * scale, player.z * scale);
@@ -2934,6 +2973,8 @@
   }
 
   function openShop() {
+    if (state.screen === "PLAY") state.paused = true;
+    if (document.pointerLockElement) document.exitPointerLock();
     window.VsmartCG.gameplayStop();
     ui.shopList.innerHTML = "";
     for (const item of SHOP_ITEMS) {
@@ -2977,6 +3018,8 @@
 
   function openInventory() {
     if (!ui.inventoryModal) return;
+    if (state.screen === "PLAY") state.paused = true;
+    if (document.pointerLockElement) document.exitPointerLock();
     window.VsmartCG.gameplayStop();
     const inv = state.inventory;
     ui.invResources.innerHTML =
@@ -3039,6 +3082,7 @@
 
   function openQuizModal(chest) {
     activeQuizChest = chest;
+    if (state.screen === "PLAY") state.paused = true;
     if (document.pointerLockElement) document.exitPointerLock();
     window.VsmartCG.gameplayStop();
 
@@ -3143,12 +3187,18 @@
     document.getElementById("btn-hud-shop").onclick = openShop;
     document.getElementById("btn-shop-close").onclick = () => {
       ui.shop.classList.add("hidden");
-      if (state.screen === "PLAY" && !state.paused) window.VsmartCG.gameplayStart();
+      if (state.screen === "PLAY") {
+        state.paused = false;
+        window.VsmartCG.gameplayStart();
+      }
     };
     document.getElementById("btn-hud-inv")?.addEventListener("click", openInventory);
     document.getElementById("btn-inv-close")?.addEventListener("click", () => {
       ui.inventoryModal?.classList.add("hidden");
-      if (state.screen === "PLAY" && !state.paused) window.VsmartCG.gameplayStart();
+      if (state.screen === "PLAY") {
+        state.paused = false;
+        window.VsmartCG.gameplayStart();
+      }
     });
     document.getElementById("btn-lobby-settings")?.addEventListener("click", openSettings);
     document.getElementById("btn-pause-settings")?.addEventListener("click", openSettings);
@@ -3257,7 +3307,10 @@
     };
     ui.btnQuizClose.onclick = () => {
       ui.quiz.classList.add("hidden");
-      if (state.screen === "PLAY" && !state.paused) window.VsmartCG.gameplayStart();
+      if (state.screen === "PLAY") {
+        state.paused = false;
+        window.VsmartCG.gameplayStart();
+      }
     };
     if (ui.minimap && ui.fullmap) {
       ui.minimap.onclick = (e) => {
@@ -3282,6 +3335,10 @@
       window.VsmartCG.requestRewardedAd(() => {
         state.hp = state.maxHp;
         state.shield = state.maxShield;
+        state.hunger = 100;
+        state.thirst = 100;
+        state.stamina = 100;
+        state.boostTimer = 0;
         state.hurtCooldown = 2.0;
         state.paused = false;
         ui.gameover.classList.add("hidden");
@@ -3299,6 +3356,10 @@
     document.getElementById("btn-restart-world").onclick = () => {
       state.hp = state.maxHp;
       state.shield = state.maxShield;
+      state.hunger = 100;
+      state.thirst = 100;
+      state.stamina = 100;
+      state.boostTimer = 0;
       state.wave = 1;
       state.paused = false;
       ui.gameover.classList.add("hidden");
@@ -3307,6 +3368,10 @@
     document.getElementById("btn-go-lobby").onclick = () => {
       state.hp = state.maxHp;
       state.shield = state.maxShield;
+      state.hunger = 100;
+      state.thirst = 100;
+      state.stamina = 100;
+      state.boostTimer = 0;
       state.wave = 1;
       state.screen = "LOBBY";
       state.paused = false;
@@ -3368,6 +3433,8 @@
       if (e.code === "KeyI") {
         if (ui.inventoryModal && !ui.inventoryModal.classList.contains("hidden")) {
           ui.inventoryModal.classList.add("hidden");
+          state.paused = false;
+          window.VsmartCG.gameplayStart();
         } else {
           openInventory();
         }
