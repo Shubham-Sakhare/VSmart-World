@@ -1,0 +1,309 @@
+import * as THREE from 'three';
+import type { WeatherType } from '../core/types';
+
+export class RenderEngine {
+  readonly canvas: HTMLCanvasElement;
+  readonly renderer: THREE.WebGLRenderer;
+  readonly scene: THREE.Scene;
+  readonly camera: THREE.PerspectiveCamera;
+  readonly sunLight: THREE.DirectionalLight;
+  readonly hemiLight: THREE.HemisphereLight;
+  readonly ambientLight: THREE.AmbientLight;
+  readonly fog: THREE.Fog;
+  readonly sunMesh: THREE.Mesh;
+  readonly moonMesh: THREE.Mesh;
+  readonly cloudsGroup: THREE.Group;
+  readonly starsPoints: THREE.Points;
+  readonly weatherPoints: THREE.Points;
+  readonly highlightBox: THREE.LineSegments;
+  readonly crackOverlay: THREE.Mesh;
+
+  private weatherPos: Float32Array;
+  private weatherMode: WeatherType = 'clear';
+  private shadowEnabled = true;
+  private sunOffset = new THREE.Vector3(45, 70, 35);
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.canvas = canvas;
+    this.renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      powerPreference: 'high-performance',
+      alpha: false,
+    });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setSize(window.innerWidth, window.innerHeight, false);
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
+
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color('#7fc8f0');
+    this.fog = new THREE.Fog('#b8dcf0', 36, 95);
+    this.scene.fog = this.fog;
+
+    this.camera = new THREE.PerspectiveCamera(70, window.innerWidth / Math.max(1, window.innerHeight), 0.1, 220);
+
+    // Lighting rig
+    this.hemiLight = new THREE.HemisphereLight('#d6f0ff', '#6d624d', 0.85);
+    this.scene.add(this.hemiLight);
+
+    this.ambientLight = new THREE.AmbientLight('#ffffff', 0.25);
+    this.scene.add(this.ambientLight);
+
+    this.sunLight = new THREE.DirectionalLight('#fff2cf', 1.35);
+    this.sunLight.position.copy(this.sunOffset);
+    this.sunLight.castShadow = true;
+    this.sunLight.shadow.mapSize.set(1024, 1024);
+    this.sunLight.shadow.camera.near = 10;
+    this.sunLight.shadow.camera.far = 160;
+    const d = 42;
+    this.sunLight.shadow.camera.left = -d;
+    this.sunLight.shadow.camera.right = d;
+    this.sunLight.shadow.camera.top = d;
+    this.sunLight.shadow.camera.bottom = -d;
+    this.sunLight.shadow.bias = -0.0007;
+    this.scene.add(this.sunLight);
+    this.scene.add(this.sunLight.target);
+
+    // Sun & Moon celestial voxels
+    this.sunMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(10, 10, 10),
+      new THREE.MeshBasicMaterial({ color: '#fff3a8', fog: false })
+    );
+    this.scene.add(this.sunMesh);
+
+    this.moonMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(7, 7, 7),
+      new THREE.MeshBasicMaterial({ color: '#d8e9ff', fog: false })
+    );
+    this.scene.add(this.moonMesh);
+
+    // Stars
+    const starCount = 320;
+    const starPos = new Float32Array(starCount * 3);
+    for (let i = 0; i < starCount; i++) {
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.acos(0.15 + Math.random() * 0.85);
+      const r = 135;
+      starPos[i * 3] = Math.sin(phi) * Math.cos(theta) * r;
+      starPos[i * 3 + 1] = Math.cos(phi) * r;
+      starPos[i * 3 + 2] = Math.sin(phi) * Math.sin(theta) * r;
+    }
+    const starGeom = new THREE.BufferGeometry();
+    starGeom.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+    this.starsPoints = new THREE.Points(
+      starGeom,
+      new THREE.PointsMaterial({ color: '#ffffff', size: 1.4, transparent: true, opacity: 0, fog: false })
+    );
+    this.scene.add(this.starsPoints);
+
+    // Stylized floating voxel clouds
+    this.cloudsGroup = new THREE.Group();
+    const cloudMat = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.82, fog: false });
+    for (let i = 0; i < 24; i++) {
+      const cluster = new THREE.Group();
+      const puffs = 2 + (i % 3);
+      for (let p = 0; p < puffs; p++) {
+        const w = 6 + Math.random() * 9;
+        const d = 5 + Math.random() * 7;
+        const m = new THREE.Mesh(new THREE.BoxGeometry(w, 1.4 + (p % 2) * 0.8, d), cloudMat);
+        m.position.set((p - 1) * 4.5, (p % 2) * 0.6, (Math.random() - 0.5) * 3);
+        cluster.add(m);
+      }
+      cluster.position.set(
+        (Math.random() - 0.5) * 180,
+        56 + Math.random() * 14,
+        (Math.random() - 0.5) * 180
+      );
+      this.cloudsGroup.add(cluster);
+    }
+    this.scene.add(this.cloudsGroup);
+
+    // Weather particles (rain / snow)
+    const wCount = 700;
+    this.weatherPos = new Float32Array(wCount * 3);
+    for (let i = 0; i < wCount; i++) {
+      this.weatherPos[i * 3] = (Math.random() - 0.5) * 44;
+      this.weatherPos[i * 3 + 1] = Math.random() * 28;
+      this.weatherPos[i * 3 + 2] = (Math.random() - 0.5) * 44;
+    }
+    const wGeom = new THREE.BufferGeometry();
+    wGeom.setAttribute('position', new THREE.BufferAttribute(this.weatherPos, 3));
+    this.weatherPoints = new THREE.Points(
+      wGeom,
+      new THREE.PointsMaterial({ color: '#cde8ff', size: 0.25, transparent: true, opacity: 0.75 })
+    );
+    this.weatherPoints.visible = false;
+    this.scene.add(this.weatherPoints);
+
+    // Targeted block wireframe highlight
+    const boxEdges = new THREE.EdgesGeometry(new THREE.BoxGeometry(1.015, 1.015, 1.015));
+    this.highlightBox = new THREE.LineSegments(
+      boxEdges,
+      new THREE.LineBasicMaterial({ color: '#111820', transparent: true, opacity: 0.78 })
+    );
+    this.highlightBox.visible = false;
+    this.scene.add(this.highlightBox);
+
+    // Mining progress pulsing cube overlay
+    this.crackOverlay = new THREE.Mesh(
+      new THREE.BoxGeometry(1.022, 1.022, 1.022),
+      new THREE.MeshBasicMaterial({ color: '#0b0e12', transparent: true, opacity: 0, depthWrite: false })
+    );
+    this.crackOverlay.visible = false;
+    this.scene.add(this.crackOverlay);
+
+    window.addEventListener('resize', this.handleResize);
+  }
+
+  handleResize = (): void => {
+    const w = window.innerWidth;
+    const h = Math.max(1, window.innerHeight);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h, false);
+  };
+
+  setFov(fov: number): void {
+    this.camera.fov = fov;
+    this.camera.updateProjectionMatrix();
+  }
+
+  applyQuality(pixelRatio: number, shadows: boolean, renderDistanceChunks: number): void {
+    this.renderer.setPixelRatio(pixelRatio);
+    this.shadowEnabled = shadows;
+    this.renderer.shadowMap.enabled = shadows;
+    this.sunLight.castShadow = shadows;
+    const farDist = Math.max(40, renderDistanceChunks * 16 * 0.96);
+    this.fog.near = farDist * 0.42;
+    this.fog.far = farDist;
+  }
+
+  setWeather(weather: WeatherType): void {
+    this.weatherMode = weather;
+    const mat = this.weatherPoints.material as THREE.PointsMaterial;
+    if (weather === 'clear') {
+      this.weatherPoints.visible = false;
+    } else if (weather === 'rain') {
+      this.weatherPoints.visible = true;
+      mat.color.set('#a8d8ff');
+      mat.size = 0.2;
+      mat.opacity = 0.65;
+    } else {
+      this.weatherPoints.visible = true;
+      mat.color.set('#f4f9ff');
+      mat.size = 0.32;
+      mat.opacity = 0.85;
+    }
+  }
+
+  updateEnvironment(dt: number, timeOfDay: number, playerX: number, playerY: number, playerZ: number, fogHexOverride?: string): void {
+    // timeOfDay: 0 = sunrise, 0.25 = noon, 0.5 = sunset, 0.75 = midnight
+    const angle = timeOfDay * Math.PI * 2;
+    const sunY = Math.sin(angle);
+    const sunX = Math.cos(angle);
+    const dayFactor = Math.max(0, Math.min(1, (sunY + 0.18) / 0.55));
+    const twilight = Math.max(0, 1 - Math.abs(sunY) * 4.2);
+
+    const skyDay = new THREE.Color('#6ec0f0');
+    const skySunset = new THREE.Color('#e89962');
+    const skyNight = new THREE.Color('#0c1729');
+    const skyStorm = new THREE.Color('#5a6b7d');
+
+    const sky = skyNight.clone().lerp(skyDay, dayFactor);
+    if (twilight > 0) sky.lerp(skySunset, twilight * 0.55);
+    if (this.weatherMode === 'rain') sky.lerp(skyStorm, 0.42 * dayFactor);
+    if (this.weatherMode === 'snow') sky.lerp(new THREE.Color('#b8cad8'), 0.35 * dayFactor);
+
+    this.scene.background = sky;
+    const fogColor = fogHexOverride ? new THREE.Color(fogHexOverride).lerp(skyNight, 1 - dayFactor) : sky.clone().lerp(new THREE.Color('#e5f2fa'), 0.16 * dayFactor);
+    this.fog.color.copy(fogColor);
+
+    // Sun & Moon positions orbiting player
+    const orbit = 120;
+    this.sunMesh.position.set(playerX + sunX * orbit, playerY + sunY * orbit, playerZ + 25);
+    this.moonMesh.position.set(playerX - sunX * orbit, playerY - sunY * orbit, playerZ - 25);
+    this.starsPoints.position.set(playerX, playerY * 0.3, playerZ);
+    (this.starsPoints.material as THREE.PointsMaterial).opacity = Math.max(0, (1 - dayFactor) * 0.92);
+
+    // Lighting intensities
+    const weatherDim = this.weatherMode === 'rain' ? 0.65 : this.weatherMode === 'snow' ? 0.8 : 1.0;
+    if (sunY >= -0.08) {
+      this.sunLight.intensity = (0.35 + dayFactor * 1.15) * weatherDim;
+      this.sunLight.color.set('#fff1cc').lerp(new THREE.Color('#ffad68'), twilight * 0.65);
+      this.sunOffset.set(sunX * 55, Math.max(22, sunY * 72), 30);
+    } else {
+      // Soft moonlight at night so world stays readable and atmospheric
+      this.sunLight.intensity = 0.42;
+      this.sunLight.color.set('#8db4eb');
+      this.sunOffset.set(-sunX * 45, 52, -25);
+    }
+    this.sunLight.position.set(playerX + this.sunOffset.x, playerY + this.sunOffset.y, playerZ + this.sunOffset.z);
+    this.sunLight.target.position.set(playerX, playerY, playerZ);
+    this.sunLight.target.updateMatrixWorld();
+
+    this.hemiLight.intensity = 0.28 + dayFactor * 0.62 * weatherDim;
+    this.hemiLight.color.set('#d8f0ff').lerp(new THREE.Color('#274066'), 1 - dayFactor);
+    this.ambientLight.intensity = 0.14 + dayFactor * 0.16;
+
+    // Gentle cloud drift
+    this.cloudsGroup.position.x = playerX + ((performance.now() * 0.0018) % 60) - 30;
+    this.cloudsGroup.position.z = playerZ;
+    (this.cloudsGroup.children[0] as THREE.Group | undefined)?.traverse((child) => {
+      if (child instanceof THREE.Mesh && child.material instanceof THREE.MeshBasicMaterial) {
+        child.material.color.set('#ffffff').lerp(new THREE.Color('#1d2a3d'), (1 - dayFactor) * 0.72);
+      }
+    });
+
+    // Update weather particles around player
+    if (this.weatherPoints.visible) {
+      this.weatherPoints.position.set(playerX, playerY - 8, playerZ);
+      const attr = this.weatherPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const arr = attr.array as Float32Array;
+      const fallSpeed = this.weatherMode === 'rain' ? 26 : 3.2;
+      const drift = this.weatherMode === 'snow' ? Math.sin(performance.now() * 0.0012) * 1.4 : 2.0;
+      for (let i = 0; i < arr.length; i += 3) {
+        arr[i] += drift * dt;
+        arr[i + 1] -= fallSpeed * dt;
+        if (arr[i + 1] < 0) {
+          arr[i + 1] = 28;
+          arr[i] = (Math.random() - 0.5) * 44;
+          arr[i + 2] = (Math.random() - 0.5) * 44;
+        }
+      }
+      attr.needsUpdate = true;
+    }
+  }
+
+  setTargetHighlight(pos: { x: number; y: number; z: number } | null, miningProgress = 0): void {
+    if (!pos) {
+      this.highlightBox.visible = false;
+      this.crackOverlay.visible = false;
+      return;
+    }
+    this.highlightBox.visible = true;
+    this.highlightBox.position.set(pos.x + 0.5, pos.y + 0.5, pos.z + 0.5);
+    if (miningProgress > 0.02) {
+      this.crackOverlay.visible = true;
+      this.crackOverlay.position.set(pos.x + 0.5, pos.y + 0.5, pos.z + 0.5);
+      (this.crackOverlay.material as THREE.MeshBasicMaterial).opacity = Math.min(0.65, miningProgress * 0.68);
+    } else {
+      this.crackOverlay.visible = false;
+    }
+  }
+
+  render(): void {
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  isShadowsEnabled(): boolean {
+    return this.shadowEnabled;
+  }
+
+  dispose(): void {
+    window.removeEventListener('resize', this.handleResize);
+    this.renderer.dispose();
+  }
+}

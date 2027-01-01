@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="description" content="VSMART WORLD — Explore an infinite procedural 3D voxel world, survive wild nights, craft gear, build cities in Creative Mode, trade with villagers, and play with friends." />
+    <meta name="theme-color" content="#0f1720" />
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230e161f'/%3E%3Cpolygon points='32,8 54,20 54,44 32,56 10,44 10,20' fill='%232ec4a6'/%3E%3Cpolygon points='32,8 54,20 32,32 10,20' fill='%236af5d4'/%3E%3Cpolygon points='32,32 54,20 54,44 32,56' fill='%231f8e79'/%3E%3Cpolygon points='32,20 42,26 32,32 22,26' fill='%23f0b13b'/%3E%3C/svg%3E" />
+    <title>VSMART WORLD — 3D Open World Sandbox</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet" />
+    <!-- CrazyGames HTML5 SDK v3 (defensively wrapped in src/sdk/CrazyGamesSDK.ts) -->
+    <script src="https://sdk.crazygames.com/crazygames-sdk-v3.js" async></script>
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game-canvas" aria-label="VSMART WORLD 3D Canvas"></canvas>
+
+      <!-- Loading Overlay -->
+      <div id="loading-screen" class="overlay loading-screen">
+        <div class="loading-card">
+          <div class="brand-mark" aria-hidden="true">
+            <span class="cube cube-a"></span>
+            <span class="cube cube-b"></span>
+            <span class="cube cube-c"></span>
+          </div>
+          <h1 class="loading-title">VSMART WORLD</h1>
+          <p id="loading-status" class="loading-status">Initializing voxel engine…</p>
+          <div class="loading-bar-track">
+            <div id="loading-bar-fill" class="loading-bar-fill"></div>
+          </div>
+          <p class="loading-tip" id="loading-tip">Tip: Press E for inventory &amp; crafting, V to switch camera view.</p>
+        </div>
+      </div>
+
+      <!-- UI Root managed by UIManager -->
+      <div id="ui-root"></div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

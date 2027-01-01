@@ -1,0 +1,27 @@
+# VSMART WORLD — Feature Checklist
+
+- [x] **Original Visual Identity:** Procedural 8×8 voxel texture atlas, custom characters, original enemies & music
+- [x] **Infinite Deterministic Procedural World:** Seeded Mulberry32 PRNG + 2D/3D FBM & ridged noise
+- [x] **8 Biomes:** Ocean, Beach, Plains, Forest, Hills, Mountains, Desert, Snow
+- [x] **Terrain Features:** Rivers, lakes, caves, 6 ore tiers, cedar/pine trees, cacti, berry bushes, flowers
+- [x] **Structures:** Starter Explorer Outpost (cottage, bench, furnace, chest, cot, lamps), Ancient Ruins, Desert Shrines, Mountain Watchtowers
+- [x] **Dynamic Chunk Streaming:** Distance-based load/unload, budgeted rebuilds, hysteresis, edit diff tracking
+- [x] **54 Expandable Blocks:** Natural, Building, Resource, Functional (doors, windows, stairs, ladders, fences, torches, chests, artisan bench, furnace, switches, lamps, cot)
+- [x] **Per-Vertex Voxel Ambient Occlusion:** Toggleable in Settings with diagonal-flip artifact prevention
+- [x] **Player Controller:** 1st & 3rd person cameras, walk, sprint, jump, swim, climb ladders, crouch, fly, fall damage, auto-jump
+- [x] **Survival Mode:** Health, hunger, stamina, oxygen, 4 difficulty levels, day/night cycle, weather (clear/rain/snow), death & respawn
+- [x] **Creative Mode:** Flight, instant break/place, full item catalog, corner selection copy/paste, 90° rotate, undo/redo, 4 built-in blueprints + custom saved blueprints
+- [x] **Inventory & Equipment:** 9-slot hotbar, 27-slot backpack, 4 armor slots, stack limits, split half, sort, anti-dup validation
+- [x] **Tools, Weapons & Armor:** 5 tiers (Timber, Stone, Iron, Sun-Gold, Aether) + Ranger Bow + Arrows + 4 Armor sets
+- [x] **Crafting & Smelting:** 46 validated crafting recipes + 7 real-time Furnace smelting recipes
+- [x] **Animals:** Meadow Cow, Woolly Sheep, Snout Pig, Cluck Bird, Swift Horse, Hopper Rabbit, Reef Fish
+- [x] **NPCs:** Elder Rowan, Trader Mira, Mason Kai, Sentinel Jax (dialogue & trading)
+- [x] **Enemies & Boss:** Shadow Stalker, Ember Brute, Frost Sprite, Crystal Golem (summonable boss)
+- [x] **Progression:** 7 Quests, 8 Achievements, 3 Daily Challenges, XP leveling, Coins, 5 Avatar Skins
+- [x] **World Save/Load:** IndexedDB + localStorage fallback, autosave every 30s, checksum integrity, migration, rename, delete, JSON export/import
+- [x] **Multiplayer Architecture:** Real WebSocket client + authoritative Node.js server (`server/index.mjs`) with room codes, edit validation, reach checks, rate limiting, chat, emotes, reconnect
+- [x] **Audio System:** Procedural Web Audio API SFX (footsteps, break, mine, place, splash, craft, eat, hit, hurt, click, level-up) + ambient music with Master/SFX/Music volume & mute
+- [x] **Controls:** Desktop (WASD, Mouse PointerLock + drag fallback, wheel, hotkeys) & Mobile (virtual joystick, swipe look, MINE/PLACE/USE/JUMP buttons)
+- [x] **CrazyGames SDK v3 Bridge:** Init, loadingStart/Stop, gameplayStart/Stop, happytime, mute sync, rewarded/midgame ads with pause/mute, invite param
+- [x] **Automated Unit Tests:** Vitest tests for RNG/checksums, world gen/blocks/chunks, inventory/crafting, survival/progression/save migration
+- [ ] **Future Expansions:** Cloud-hosted public multiplayer deployment, animal reproduction/taming AI, biome-specific dungeons, structure symmetry mirroring UI, marketplace backend
