@@ -5,9 +5,9 @@
   "description": "VSMART WORLD — Original 3D open-world voxel sandbox, survival, creative & multiplayer browser game prepared for CrazyGames.",
   "type": "module",
   "scripts": {
-    "dev": "vite --host",
+    "dev": "vite --port 3000 --host 0.0.0.0",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview --host",
+    "preview": "vite preview --port 3000 --host 0.0.0.0",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
